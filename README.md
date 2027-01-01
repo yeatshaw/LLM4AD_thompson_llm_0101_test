@@ -50,13 +50,18 @@ Run generated code in an isolated environment without sensitive files.
   ds_base.jsonl, ds_rt.jsonl, gpt_base.jsonl and gpt_rt.jsonl.
   Include ds_v2.jsonl and gpt_v2.jsonl for the counterfactual variant
   and ds_v3.jsonl and gpt_v3.jsonl for the residual variant.
-  Run `python study_compare.py DIRECTORY` for the charts and summary.
+  For runs 2 and 3 append _r2 and _r3 before .jsonl respectively.
+  Run `python study_compare.py DIRECTORY` for a progress summary only.
+  Use `python study_compare.py DIRECTORY --final` after all 24 runs complete.
+  The plots show the three-run mean with one sample standard deviation
+  on either side. CSVs retain the three observations and sample variance.
+  Set TSP_DEFER_PLOTS=1 to skip end-of-run plots during training.
 * Run `python -m pytest tests/test_tsp_study.py` for offline checks.
 
 Every generation attempt counts toward 1000. Only contiguous completed
-prefixes enter the plots. Use score_token_inclusive.png and the *_token_inclusive
+prefixes enter summaries. Use three_run_token_inclusive.png and the *_token_inclusive
 summary for matched budgets. They count reported input and output tokens through
-sample n, including rejected attempts and reflection. The legacy score_token.png
+sample n, including rejected attempts and reflection. The legacy *_token metric
 excludes the current attempt and can show gains too early.
 Unreported provider costs are unknown. At matched budgets the
 last observed best is carried forward without interpolation.

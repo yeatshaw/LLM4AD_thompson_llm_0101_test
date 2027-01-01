@@ -3,10 +3,9 @@ import argparse
 import json
 import math
 from pathlib import Path
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.ticker import StrMethodFormatter
+import csv
+import statistics
+from bisect import bisect_right
 
 AXES = {0: ('sample', 'Sample order'),
         1: ('token', 'Reported tokens before sample (legacy)'),
@@ -52,6 +51,10 @@ def compare(root):
                 points, report[key] = history(path)
                 if points and points[-1][2] is not None:
                     runs[key] = points
+            for suffix in ('_r2','_r3'):
+                replica = root/(key+suffix+'.jsonl')
+                if replica.exists():
+                    report[key+suffix] = history(replica)[1]
     for short, mode in [(s,m) for s in names for m in ('rt','v2','v3')]:
         keys = [short+'_base', short+'_'+mode]
         if not all(key in runs for key in keys):
@@ -64,37 +67,76 @@ def compare(root):
                                               gain_pct=100*(scores[1]-scores[0])/abs(scores[0]))
     if not runs:
         raise ValueError('No completed valid prefixes')
-    for idx, (axis, xlabel) in AXES.items():
-        fig, panels = plt.subplots(1,2,figsize=(13,5.6),layout='constrained',sharey=True)
-        for ax, model in zip(panels,names.values()):
-            ax.set_title(model,loc='left',weight='bold')
-        for key, points in runs.items():
-            short, mode = key.split('_')
-            x, y = zip(*[(p[idx], p[2]) for p in points if p[2] is not None])
-            ax = panels[list(names).index(short)]
-            color = {'base':'#555c6d','rt':'#126a9c','v2':'#c45519','v3':'#00825e'}[mode]
-            label = {'base':'EoH','rt':'RT v1','v2':'RT v2','v3':'RT v3'}[mode]+f'   {y[-1]:.4f}   n={len(points)}'
-            ax.step(x,y,where='post',label=label,color=color,lw=2,ls={'base':'--','rt':'-','v2':':','v3':'-'}[mode])
-            ax.scatter(x[-1],y[-1],color=color,s=24)
-        finished = len(runs)==8 and all(len(v)==1000 for v in runs.values())
-        fig.suptitle('TSP100   /   Best training score'+('' if finished else '   ·   In progress'),fontsize=16)
-        panels[0].set_ylabel('Negative mean tour length  (higher is better)')
-        for ax in panels:
-            ax.set_xlabel(xlabel, fontsize=9)
-            ax.set_xlim(left=0)
-            if not idx:
-                ax.set_xlim(right=1020)
-            ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
-            if ax.lines:
-                ax.legend(loc='lower right',frameon=False,fontsize=9)
-            ax.grid(alpha=.18)
-        fig.savefig(root/f'score_{axis}.png',dpi=170)
-        plt.close(fig)
     (root/'summary.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     print(json.dumps(report))
+
+
+def aggregate(trials, idx):
+    """Carry forward only observed scores, within common support."""
+    if len(trials) != 3 or any(len(t) != 1000 for t in trials):
+        raise ValueError('Expected three complete runs')
+    xs = [[p[idx] for p in trial] for trial in trials]
+    stop = min(x[-1] for x in xs)
+    for x in sorted(set().union(*xs)):
+        if x > stop:
+            break
+        scores = [trial[bisect_right(grid,x)-1][2] if x >= grid[0] else None
+                  for trial,grid in zip(trials,xs)]
+        if None not in scores:
+            yield x, statistics.mean(scores), statistics.variance(scores), *scores
+
+
+def final_charts(root):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import StrMethodFormatter
+    groups = {}
+    for short in ('ds','gpt'):
+        for mode in ('base','rt','v2','v3'):
+            name = short+'_'+mode
+            trials = [history(root/(name+suffix+'.jsonl')) for suffix in ('','_r2','_r3')]
+            if any(r['prefix'] != 1000 or r['best'] is None for _,r in trials):
+                raise ValueError('Incomplete triplet: '+name)
+            groups[name] = [t for t,_ in trials]
+    for idx in (0,3):
+        axis, xlabel = AXES[idx]
+        fig, panels = plt.subplots(1,2,figsize=(14,6),layout='constrained',sharey=True)
+        with (root/f'three_run_{axis}.csv').open('w',newline='',encoding='utf8') as f:
+            out = csv.writer(f)
+            out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
+            for ax,short,title in zip(panels,('ds','gpt'),('DeepSeek','GPT-4o-mini')):
+                for mode,label,color in zip(('base','rt','v2','v3'),('EoH','RT v1','RT v2','RT v3'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e')):
+                    name = short+'_'+mode
+                    rows = list(aggregate(groups[name], idx))
+                    if not rows:
+                        raise ValueError('No common score range: '+name)
+                    out.writerows((name,*row) for row in rows)
+                    x,y,var,*_ = zip(*rows)
+                    lo = [m-math.sqrt(v) for m,v in zip(y,var)]
+                    hi = [m+math.sqrt(v) for m,v in zip(y,var)]
+                    ax.fill_between(x,lo,hi,step='post',alpha=.14,color=color)
+                    ax.step(x,y,where='post',label=label,color=color,lw=1.8)
+                ax.set_title(title,loc='left',weight='bold')
+                ax.set_xlabel(xlabel,fontsize=9)
+                ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
+                ax.tick_params(axis='x',labelsize=8)
+                ax.set_xlim(left=0)
+                ax.grid(alpha=.18)
+                ax.legend(loc='best',frameon=False)
+        panels[0].set_ylabel('Best negative mean tour length (higher is better)')
+        fig.suptitle('TSP100   /   Mean of 3 independent runs ± 1 sample SD')
+        fig.savefig(root/f'three_run_{axis}.png',dpi=180)
+        plt.close(fig)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root',type=Path)
-    compare(parser.parse_args().root)
+    parser.add_argument('--final', action='store_true')
+    args = parser.parse_args()
+    if args.final:
+        final_charts(args.root)
+    else:
+        compare(args.root)

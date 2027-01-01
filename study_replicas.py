@@ -1,0 +1,99 @@
+"""Windows coordinator for the two remaining independent trials per condition."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from study_guard import memory
+
+FLAGS = {'v3': ['--rt','--residual'], 'base': [], 'rt': ['--rt'], 'v2': ['--rt','--counterfactual']}
+
+
+def admit(events, label):
+    start = None
+    last = None
+    previous = None
+    for e in events:
+        if e['start']:
+            last = e['label']
+        if e['start'] or previous is None or e['time']-previous > 25 or e['memory'] >= 90:
+            start = e['time']
+        previous = e['time']
+    return previous is not None and (last in (label, label+'_pair') or previous-start >= 1200)
+
+
+def main():
+    import msvcrt
+    model = sys.argv[1]
+    short = {'gpt':'gpt', 'deepseek':'ds'}[model]
+    key = sys.stdin.buffer.readline().strip()
+    if len(key) != 64:
+        raise ValueError('Missing token')
+    directory = Path('guard')
+    history = directory/'memory.jsonl'
+    stop = directory/'stop'
+    data = Path('tsp_instances_train_100.pkl').resolve(strict=True)
+    script = Path(__file__).with_name('tsp_study.py').resolve(strict=True)
+    os.environ['TSP_DEFER_PLOTS'] = '1'
+    pending = list(FLAGS)
+    jobs = {}
+    failures = []
+    def check(label, start=False):
+        value = memory()
+        with history.open('a') as f:
+            f.write(json.dumps(dict(time=time.time(), memory=value, label=label,
+                                    start=start, supervisor=os.getpid()))+'\n')
+        if value >= 90:
+            stop.touch()
+        if stop.exists():
+            raise RuntimeError('Memory trip')
+    try:
+        while pending or jobs:
+            tick = time.monotonic()
+            check(short+'_replicas')
+            for label, job in list(jobs.items()):
+                if job.poll() is not None:
+                    if job.returncode:
+                        failures.append(label)
+                    print(label, 'exit', job.returncode, flush=True)
+                    del jobs[label]
+            if pending:
+                mode = pending[0]
+                label = short+'_'+mode
+                with (directory/'admission.lock').open('a+b') as lock:
+                    lock.seek(0)
+                    try:
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    except OSError:
+                        pass
+                    else:
+                        events = [json.loads(line) for line in history.read_text().splitlines() if line]
+                        if admit(events, label):
+                            check(label+'_pair', True)
+                            for run in (2,3):
+                                name = f'{label}_r{run}'
+                                cwd = Path('replicas')/name
+                                cwd.mkdir(parents=True, exist_ok=False)
+                                with (cwd/'train.out').open('xb') as out:
+                                    proc = subprocess.Popen([sys.executable,'-Bu',str(script),model,
+                                        '--data',str(data),*FLAGS[mode]],cwd=cwd,
+                                        stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT)
+                                jobs[name] = proc
+                                proc.stdin.write(key+b'\n')
+                                proc.stdin.close()
+                                print(name, proc.pid, flush=True)
+                            pending.pop(0)
+            if jobs or pending:
+                time.sleep(max(0, 20-(time.monotonic()-tick)))
+    finally:
+        for job in jobs.values():
+            if job.poll() is None:
+                subprocess.run(['taskkill','/PID',str(job.pid),'/T','/F'], check=False)
+    if failures:
+        raise RuntimeError(str(failures))
+
+
+if __name__ == '__main__':
+    main()

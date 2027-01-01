@@ -19,7 +19,7 @@ MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 def rt_config(model, pairs, root, *, counterfactual=False, residual=False):
     from example.tasks.tsp_construct.mcts_recipe_config import MCTS_RECIPE_CONFIG
     config = copy.deepcopy(MCTS_RECIPE_CONFIG)
-    config.update(log_dir=str(root), operators=("e1", "e2"))
+    config.update(log_dir=str(root.resolve()), operators=("e1", "e2"))
     config["mcts"].update(max_sample_count=1000, pop_size=10, num_samplers=10,
                           num_evaluators=10, node_batch_size=10, init_pop_size=10,
                           initialization_mode="eoh", elite_pool_size=0)

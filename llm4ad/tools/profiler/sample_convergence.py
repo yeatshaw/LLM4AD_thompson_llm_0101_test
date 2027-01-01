@@ -145,4 +145,7 @@ class SampleConvergence:
 
     def finish(self):
         self.save()
+        import os
+        if os.environ.get('TSP_DEFER_PLOTS') == '1':
+            return []
         return plot_convergence([(None, self.directory)], self.directory) if self.directory else []

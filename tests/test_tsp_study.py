@@ -69,3 +69,25 @@ def test_inclusive_cost_by_order(tmp_path):
                     '{"sample_order":1,"tokens":403,"score":null}\n'
                     '{"sample_order":4,"tokens":100,"score":-8}\n', encoding='utf8')
     assert history(path)[0] == [(1, 0, None, 403), (2, 403, -9.64, 727)]
+
+
+def test_three_runs_only():
+    from study_compare import aggregate
+    trials = [[(i,None,-9+j,i*(j+1)) for i in range(1,1001)] for j in range(3)]
+    with pytest.raises(ValueError):
+        list(aggregate(trials[:2],0))
+    with pytest.raises(ValueError):
+        list(aggregate([*trials[:2],trials[2][:-1]],0))
+    result = list(aggregate(trials,3))
+    assert result[0] == (3,-8,1,-9,-8,-7)
+    assert result[-1][0] == 1000
+    assert len(list(aggregate(trials,0))) == 1000
+
+
+def test_separate_replica_paths(tmp_path,monkeypatch):
+    for n in (2,3):
+        path = tmp_path / str(n)
+        path.mkdir()
+        monkeypatch.chdir(path)
+        cfg = rt_config('mock',Path('unused'),Path('logs'),residual=True)
+        assert common_options('unused', cfg)['store_dir'] == path/'logs'
