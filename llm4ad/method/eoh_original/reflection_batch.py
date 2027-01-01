@@ -31,7 +31,10 @@ class Branch:
 
 class BatchReflection:
     """Reserve and observe under the recorder lock. Perform network calls outside it."""
-    def __init__(self, uniform=False):
+    def __init__(self, uniform=False, pending_aware=False):
+        if uniform and pending_aware:
+            raise ValueError('Uniform control cannot use pending feedback')
+        self.pending = dict.fromkeys(FOCUS, 0) if pending_aware else None
         self.uniform = uniform
         self.router = RecipeSelectionAdapter(list(FOCUS), dict(
             enabled=True, strategy='token_thompson', recipes_per_expansion=1,
@@ -56,13 +59,20 @@ class BatchReflection:
         scale = max(abs(best), 1e-9)
         state = [order/budget, self.stale/(self.stale+3), self.invalid,
                  len(elite)/10, math.tanh(10*(best-elite[-1].score)/scale)]
-        arm = random.choice(list(FOCUS)) if self.uniform else self.router.select(state, list(FOCUS))[0][0]
+        candidates = list(FOCUS)
+        if self.pending is not None:
+            # Balance outstanding work, never impute a reward for unfinished calls.
+            fewest = min(self.pending.values())
+            candidates = [a for a in candidates if self.pending[a] == fewest]
+        arm = random.choice(candidates) if self.uniform else self.router.select(state, candidates)[0][0]
         examples = [elite[0]]
         if len(elite)>1:
             examples.append(elite[-1])
         evidence = '\n'.join(f'Score {f.score:.6f}\n{f.body[:1500]}' for f in examples)
         self.active = Branch(order, arm, state, evidence, best, elite[-1].score,
                              min(10,budget-order+1), tuple(f.score for f in elite))
+        if self.pending is not None:
+            self.pending[arm] += 1
         return self.active
 
     @staticmethod
@@ -101,4 +111,6 @@ class BatchReflection:
         reward = value/math.sqrt(max(1,branch.tokens/10000)) - .2*self.invalid
         if not self.uniform:
             self.router.update(branch.arm,branch.state,reward)
+        if self.pending is not None:
+            self.pending[branch.arm] -= 1
         return reward

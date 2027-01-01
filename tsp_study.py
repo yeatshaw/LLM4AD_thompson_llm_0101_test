@@ -136,7 +136,7 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
-    parser.add_argument('--advice', choices=['adaptive','uniform'])
+    parser.add_argument('--advice', choices=['adaptive','uniform','pending'])
     parser.add_argument('--counterfactual', action='store_true')
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
@@ -201,7 +201,8 @@ def main():
                          num_samplers=10, num_evaluators=10)
     if args.advice:
         from llm4ad.method.eoh_original.reflection_batch import BatchReflection
-        method.reflection = BatchReflection(uniform=args.advice=='uniform')
+        method.reflection = BatchReflection(uniform=args.advice=='uniform',
+                                            pending_aware=args.advice=='pending')
     if args.check:
         print('template', evaluation.evaluate(evaluation.template_program))
         return

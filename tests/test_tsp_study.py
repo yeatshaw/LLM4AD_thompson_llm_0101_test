@@ -214,7 +214,30 @@ def test_parallel_versions_only_for_tsp():
     assert not admit(recent,'ds_v5',True)
 
 
-@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base'])
+def test_pending_feedback_is_not_a_reward():
+    from llm4ad.method.eoh_original.reflection_batch import BatchReflection
+    from threading import Lock
+    from types import SimpleNamespace
+    pop = SimpleNamespace(_lock=Lock(), population=[SimpleNamespace(score=-9.,body='pass')])
+    policy = BatchReflection(pending_aware=True)
+    first = [policy.reserve(i, pop, 32) for i in (1,11,21)]
+    assert len({b.arm for b in first}) == 3
+    assert policy.reserve(30, pop, 32) is first[-1]
+    assert set(policy.pending.values()) == {1}
+    for _ in range(9):
+        assert policy.observe(first[1], None, 10) is None
+    assert sum(policy.router.router.trials.values()) == 0
+    assert policy.observe(first[1], -8., 10) is not None
+    last = policy.reserve(31, pop, 32)
+    assert last.size == 2 and last.arm == first[1].arm
+    for b in [last,first[2],first[0]]:
+        for _ in range(b.size):
+            policy.observe(b, None, 10)
+    assert sum(policy.router.router.trials.values()) == 4
+    assert set(policy.pending.values()) == {0}
+
+
+@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending'])
 def test_original_eoh_advice(tmp_path, mode, monkeypatch):
     from tsp_study import BudgetedEoH, Recorder
     from llm4ad.method.eoh_original.reflection_batch import BatchReflection
@@ -236,7 +259,7 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
                          max_sample_nums=43, max_generations=None, pop_size=10,
                          num_samplers=10, num_evaluators=10)
     if mode!='base':
-        method.reflection = BatchReflection(uniform=mode=='uniform')
+        method.reflection = BatchReflection(uniform=mode=='uniform',pending_aware=mode=='pending')
     method.run()
     rows = [json.loads(line) for line in (tmp_path/'attempts.jsonl').read_text().splitlines()]
     assert len(proposed)==len(rows)==43
@@ -250,7 +273,9 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
         assert not branches
     else:
         assert len(hints)>=3
-        assert sum(method.reflection.router.router.trials.values())==(len(hints) if mode=='adaptive' else 0)
+        assert sum(method.reflection.router.router.trials.values())==(0 if mode=='uniform' else len(hints))
+        if mode=='pending':
+            assert not any(method.reflection.pending.values())
 
 
 def test_main_comparison_only_full_functions():
