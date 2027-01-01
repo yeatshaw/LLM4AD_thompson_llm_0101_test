@@ -118,10 +118,12 @@ class BudgetedEoH(EoH):
                 branch = self.reflection.reserve(order, self._population, self._max_sample_nums)
         rec.local.score = rec.local.program = None
         with self._sampler.llm.capture_token_usage() as usage:
+            advice_tokens = 0
             try:
                 if branch is not None:
                     prompt = self.reflection.advise(branch, order, self._sampler.llm,
                                                     self._task_description_str, prompt)
+                    advice_tokens = reported_tokens(usage)
                 super()._sample_evaluate_register(prompt)
             except Exception as exc:
                 print('candidate error', order, type(exc).__name__, flush=True)
@@ -134,6 +136,8 @@ class BudgetedEoH(EoH):
                         reward = self.reflection.observe(branch, rec.local.score, tokens)
                         row.update(branch=branch.start, recipe=branch.arm, reward=reward,
                                    hint_used=bool(branch.hint.result()))
+                        if self.reflection.optional:
+                            row['reflection_tokens'] = advice_tokens
                     with (rec.root / 'attempts.jsonl').open('a', encoding='utf8') as f:
                         f.write(json.dumps(row) + '\n')
                     rec.progress.record(order, tokens, score=rec.local.score)
@@ -145,7 +149,7 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
-    parser.add_argument('--advice', choices=['adaptive','uniform','pending'])
+    parser.add_argument('--advice', choices=['adaptive','uniform','pending','optional'])
     parser.add_argument('--counterfactual', action='store_true')
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
@@ -211,7 +215,8 @@ def main():
     if args.advice:
         from llm4ad.method.eoh_original.reflection_batch import BatchReflection
         method.reflection = BatchReflection(uniform=args.advice=='uniform',
-                                            pending_aware=args.advice=='pending')
+                                            pending_aware=args.advice=='pending',
+                                            optional=args.advice=='optional')
     if args.check:
         print('template', evaluation.evaluate(evaluation.template_program))
         return

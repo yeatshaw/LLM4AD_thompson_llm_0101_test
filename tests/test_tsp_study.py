@@ -266,7 +266,7 @@ def test_pending_feedback_is_not_a_reward():
     assert set(policy.pending.values()) == {0}
 
 
-@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending'])
+@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending','optional'])
 def test_original_eoh_advice(tmp_path, mode, monkeypatch):
     from tsp_study import BudgetedEoH, Recorder
     from llm4ad.method.eoh_original.reflection_batch import BatchReflection
@@ -288,13 +288,22 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
                          max_sample_nums=43, max_generations=None, pop_size=10,
                          num_samplers=10, num_evaluators=10)
     if mode!='base':
-        method.reflection = BatchReflection(uniform=mode=='uniform',pending_aware=mode=='pending')
+        method.reflection = BatchReflection(uniform=mode=='uniform',pending_aware=mode=='pending',
+                                            optional=mode=='optional')
     method.run()
     rows = [json.loads(line) for line in (tmp_path/'attempts.jsonl').read_text().splitlines()]
     assert len(proposed)==len(rows)==43
     assert all(r['score'] is not None for r in rows)
     assert sum(r['tokens'] for r in rows)==9*(43+len(hints))
     branches = [r for r in rows if 'branch' in r]
+    if mode=='optional':
+        assert sum(r['reflection_tokens'] for r in branches)==9*len(hints)
+        assert sum('Optional design insight' in p for p in proposed)==sum(r['recipe']!='skip' for r in branches)
+        assert all(r['reflection_tokens']==0 for r in branches if r['recipe']=='skip')
+        assert method.reflection.observed_samples == len(branches)
+        assert sum(method.reflection.router.router.trials.values())==(len(branches)+9)//10
+        assert not any(method.reflection.pending.values())
+        return
     assert sum('Optional design insight' in p for p in proposed)==len(branches)
     assert len(hints)==(len(branches)+9)//10
     assert sum(r['reward'] is not None for r in branches)==len(hints)

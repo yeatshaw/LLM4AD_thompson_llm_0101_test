@@ -44,7 +44,7 @@ def compare(root):
     runs, report = {}, {}
     names = {'ds':'DeepSeek', 'gpt':'GPT-4o-mini'}
     for short, model in names.items():
-        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10'):
+        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'):
             key = short+'_'+mode
             path = root/(key+'.jsonl')
             if path.exists():
@@ -55,7 +55,7 @@ def compare(root):
                 replica = root/(key+suffix+'.jsonl')
                 if replica.exists():
                     report[key+suffix] = history(replica)[1]
-    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10')]:
+    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11')]:
         keys = [short+'_base', short+'_'+mode]
         if not all(key in runs for key in keys):
             continue
@@ -158,8 +158,8 @@ def final_charts(root, version=None, pending=False, model=None):
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
             for ax,short in zip(panels,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
-                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware'),
-                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba')):
+                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818')):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
@@ -200,7 +200,7 @@ if __name__ == '__main__':
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--pending', action='store_true')
     selection.add_argument('--final', action='store_true')
-    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10'))
+    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'))
     args = parser.parse_args()
     if args.model and not args.version:
         parser.error('--model requires --version')
