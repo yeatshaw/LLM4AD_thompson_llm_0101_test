@@ -214,6 +214,45 @@ def test_parallel_versions_only_for_tsp():
     assert not admit(recent,'ds_v5',True)
 
 
+@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base'])
+def test_original_eoh_advice(tmp_path, mode, monkeypatch):
+    from tsp_study import BudgetedEoH, Recorder
+    from llm4ad.method.eoh_original.reflection_batch import BatchReflection
+    monkeypatch.setenv('TSP_DEFER_PLOTS','1')
+    ev = TSPEvaluation(n_instance=2, problem_size=12)
+    ev.safe_evaluate = False
+    llm = HttpsApi(host='unused', key='', model='mock')
+    hints, proposed = [], []
+    def draw(prompt, **kwargs):
+        llm._record_token_usage(dict(prompt_tokens=4, completion_tokens=5, total_tokens=9))
+        if 'Return a single plain-language' in prompt:
+            hints.append(prompt)
+            return 'Compare alternatives.'
+        proposed.append(prompt)
+        return ('{Pick one}\n```python\ndef select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):\n'
+                '    return unvisited_nodes[0]\n```')
+    llm.draw_sample = draw
+    method = BudgetedEoH(llm=llm, evaluation=ev, profiler=Recorder(tmp_path),
+                         max_sample_nums=43, max_generations=None, pop_size=10,
+                         num_samplers=10, num_evaluators=10)
+    if mode!='base':
+        method.reflection = BatchReflection(uniform=mode=='uniform')
+    method.run()
+    rows = [json.loads(line) for line in (tmp_path/'attempts.jsonl').read_text().splitlines()]
+    assert len(proposed)==len(rows)==43
+    assert all(r['score'] is not None for r in rows)
+    assert sum(r['tokens'] for r in rows)==9*(43+len(hints))
+    branches = [r for r in rows if 'branch' in r]
+    assert sum('Optional design insight' in p for p in proposed)==len(branches)
+    assert len(hints)==(len(branches)+9)//10
+    assert sum(r['reward'] is not None for r in branches)==len(hints)
+    if mode=='base':
+        assert not branches
+    else:
+        assert len(hints)>=3
+        assert sum(method.reflection.router.router.trials.values())==(len(hints) if mode=='adaptive' else 0)
+
+
 def test_vector_bounds():
     from llm4ad.method.mcts_recipe.rollout import vector_body, expression
     assert expression(vector_body('[0,0,0,1,-1]')) == '[0, 0, 0, 1, -1]'

@@ -22,8 +22,8 @@ def admit(events, label, parallel_versions=False):
             start = e['time']
         previous = e['time']
     versions = {f'{prefix}_{mode}' for prefix in ('ds','gpt')
-                for mode in ('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain')}
-    same_task = label in versions and last in ({v+s for v in versions for s in ('','_pair','_triple')} | {'test_v5'})
+                for mode in ('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b')}
+    same_task = label in versions and last in ({v+s for v in versions for s in ('','_pair','_triple')} | {'test_v5','test_ds8','test_gpt8'})
     return previous is not None and events[-1]['memory'] < 90 and (last in (label, label+'_pair') or previous-start >= 1200
                                      or (parallel_versions and same_task))
 
@@ -43,15 +43,16 @@ def main():
     os.environ['TSP_DEFER_PLOTS'] = '1'
     parallel_versions = '--parallel-versions' in sys.argv[2:]
     options = [arg for arg in sys.argv[2:] if arg != '--parallel-versions']
-    rollout = options in (['--rollout'],['--vector'],['--capped'],['--discounted'],['--insertion'],['--plain'])
+    rollout = options in (['--rollout'],['--vector'],['--capped'],['--discounted'],['--insertion'],['--plain'],['--adaptive'],['--uniform'],['--drained'])
     pair = options[0] if len(options)==1 and options[0] in FLAGS else None
     if options and not rollout and not pair:
         raise ValueError('unknown condition')
-    pending = [{'--insertion':'v8','--plain':'v8plain','--discounted':'v7','--capped':'v6','--vector':'v5','--rollout':'v4'}[options[0]]] if rollout else list(FLAGS)
+    pending = [{'--drained':'v9b','--adaptive':'v9','--uniform':'v9u','--insertion':'v8','--plain':'v8plain','--discounted':'v7','--capped':'v6','--vector':'v5','--rollout':'v4'}[options[0]]] if rollout else list(FLAGS)
     if pair:
         pending = [pair]
     if rollout:
-        FLAGS[pending[0]] = ['--rt', options[0]]
+        FLAGS[pending[0]] = ([] if pending[0]=='v9b' else ['--advice', options[0][2:]] if pending[0] in ('v9','v9u')
+                             else ['--rt', options[0]])
     jobs = {}
     failures = []
     def check(label, start=False):

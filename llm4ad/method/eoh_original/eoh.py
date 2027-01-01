@@ -271,12 +271,6 @@ class EoH:
                     exit()
                 continue
 
-        # shutdown evaluation_executor
-        try:
-            self._evaluation_executor.shutdown(cancel_futures=True)
-        except:
-            pass
-
     def _iteratively_init_population(self):
         """Let a thread repeat {sample -> evaluate -> register to population}
         to initialize a population.
@@ -326,7 +320,11 @@ class EoH:
                 return
 
         # evolutionary search
-        self._multi_threaded_sampling(self._iteratively_use_eoh_operator)
+        try:
+            self._multi_threaded_sampling(self._iteratively_use_eoh_operator)
+        finally:
+            # All sampler threads share this executor. Drain in-flight candidates.
+            self._evaluation_executor.shutdown(wait=True)
 
         # finish
         if self._profiler is not None:

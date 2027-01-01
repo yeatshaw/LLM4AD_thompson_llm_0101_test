@@ -44,7 +44,7 @@ def compare(root):
     runs, report = {}, {}
     names = {'ds':'DeepSeek', 'gpt':'GPT-4o-mini'}
     for short, model in names.items():
-        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain'):
+        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b'):
             key = short+'_'+mode
             path = root/(key+'.jsonl')
             if path.exists():
@@ -55,7 +55,7 @@ def compare(root):
                 replica = root/(key+suffix+'.jsonl')
                 if replica.exists():
                     report[key+suffix] = history(replica)[1]
-    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain')]:
+    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b')]:
         keys = [short+'_base', short+'_'+mode]
         if not all(key in runs for key in keys):
             continue
@@ -113,7 +113,7 @@ def final_charts(root, version=None):
     groups = {}
     prefix = version+'_' if version else ''
     for short in ('ds','gpt'):
-        for mode in ('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain'):
+        for mode in ('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b'):
             if version and mode != version:
                 continue
             name = short+'_'+mode
@@ -123,8 +123,10 @@ def final_charts(root, version=None):
             groups[name] = [t for t,_ in trials]
     if not version:
         metrics = {short+'_'+mode: matched_metrics(groups[short+'_base'],groups[short+'_'+mode])
-                   for short in ('ds','gpt') for mode in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain')}
+                   for short in ('ds','gpt') for mode in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b')}
         for short in ('ds','gpt'):
+            metrics[short+'_v9_vs_drained'] = matched_metrics(groups[short+'_v9b'],groups[short+'_v9'])
+            metrics[short+'_v9_vs_uniform'] = matched_metrics(groups[short+'_v9u'],groups[short+'_v9'])
             metrics[short+'_v8_vs_plain'] = matched_metrics(groups[short+'_v8plain'],groups[short+'_v8'])
         (root/'matched_metrics.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
@@ -134,8 +136,8 @@ def final_charts(root, version=None):
             out = csv.writer(f)
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
             for ax,short,title in zip(panels,('ds','gpt'),('DeepSeek','GPT-4o-mini')):
-                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint'),
-                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730')):
+                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828')):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
@@ -165,7 +167,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root',type=Path)
     parser.add_argument('--final', action='store_true')
-    parser.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain'))
+    parser.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b'))
     args = parser.parse_args()
     if args.final or args.version:
         final_charts(args.root,args.version)

@@ -88,6 +88,11 @@ class Recorder:
 
 class BudgetedEoH(EoH):
     issued = 0
+    reflection = None
+
+    def _iteratively_use_eoh_operator(self):
+        self._profiler.local.evolving = True
+        return super()._iteratively_use_eoh_operator()
 
     def _continue_loop(self):
         return self.issued < self._max_sample_nums
@@ -99,9 +104,15 @@ class BudgetedEoH(EoH):
                 return
             self.issued += 1
             order = rec.progress.reserve()
+            branch = None
+            if self.reflection and getattr(rec.local, 'evolving', False):
+                branch = self.reflection.reserve(order, self._population, self._max_sample_nums)
         rec.local.score = rec.local.program = None
         with self._sampler.llm.capture_token_usage() as usage:
             try:
+                if branch is not None:
+                    prompt = self.reflection.advise(branch, order, self._sampler.llm,
+                                                    self._task_description_str, prompt)
                 super()._sample_evaluate_register(prompt)
             except Exception as exc:
                 print('candidate error', order, type(exc).__name__, flush=True)
@@ -110,6 +121,10 @@ class BudgetedEoH(EoH):
                 with rec.lock:
                     row = dict(sample_order=order, tokens=tokens, score=rec.local.score,
                                program=rec.local.program)
+                    if branch is not None:
+                        reward = self.reflection.observe(branch, rec.local.score, tokens)
+                        row.update(branch=branch.start, recipe=branch.arm, reward=reward,
+                                   hint_used=bool(branch.hint.result()))
                     with (rec.root / 'attempts.jsonl').open('a', encoding='utf8') as f:
                         f.write(json.dumps(row) + '\n')
                     rec.progress.record(order, tokens, score=rec.local.score)
@@ -121,6 +136,7 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
+    parser.add_argument('--advice', choices=['adaptive','uniform'])
     parser.add_argument('--counterfactual', action='store_true')
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
@@ -131,6 +147,8 @@ def main():
     parser.add_argument('--capped', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
+    if args.rt and args.advice:
+        parser.error("Batch advice runs on original EoH")
     variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted, args.insertion, args.plain)
     if any(variants) and not args.rt:
         parser.error("RT variants require --rt")
@@ -176,9 +194,14 @@ def main():
                         template_module="llm4ad.task.optimization.tsp_construct.template",
                         evaluation=evaluation, llm=llm, task_type="tsp",
                         **common_options(str(root), cfg))
+    if args.advice:
+        root = Path(args.advice) / root
     method = BudgetedEoH(llm=llm, evaluation=evaluation, profiler=Recorder(root),
                          max_sample_nums=1000, max_generations=None, pop_size=10,
                          num_samplers=10, num_evaluators=10)
+    if args.advice:
+        from llm4ad.method.eoh_original.reflection_batch import BatchReflection
+        method.reflection = BatchReflection(uniform=args.advice=='uniform')
     if args.check:
         print('template', evaluation.evaluate(evaluation.template_program))
         return
