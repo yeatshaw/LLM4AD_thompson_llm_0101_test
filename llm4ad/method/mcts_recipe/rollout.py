@@ -2,6 +2,9 @@
 import ast
 import inspect
 import textwrap
+import json
+import math
+import re
 
 
 def policy(current_node, destination_node, unvisited_nodes, distance_matrix):
@@ -41,9 +44,48 @@ def policy(current_node, destination_node, unvisited_nodes, distance_matrix):
 
 def expression(body):
     for line in body.splitlines():
+        if line.strip().startswith('weights = '):
+            return line.strip()[10:]
+    for line in body.splitlines():
         if line.strip().startswith('bias = '):
             return line.strip()[7:][:260]
     return 'no rollout yet'
+
+
+def vector_prompt(refs, ranked, hint, order, operator):
+    history = []
+    for f in list(refs)+list(ranked):
+        code = expression(f.body)
+        if code.startswith('[') and code not in [r[0] for r in history]:
+            history.append((code, f.score))
+    text = '\n'.join(f'{v} -> {s:.5f}' for v,s in history[:6]) or 'No parameter history yet.'
+    lens = ('depot','periphery','isolation','late depot','late periphery')[(order-1)%5]
+    edit = 'Explore a fresh combination' if operator == 'e1' else 'Refine one of the best'
+    return f"""TSP greedy rollout. Maximize score (negative mean tour length).
+For a simulated next edge we subtract a*depot distance + b*mean distance
+to remaining cities + c*nearest neighbor distance. Positive weights visit
+outlying cities earlier. Coefficients a,b shift by p,q times visited fraction.
+History [a,b,c,p,q] -> score:
+{text}
+Reflection: {hint}
+{edit}. Try varying {lens}. Avoid duplicates. Favor modest weights
+(a+b near 0.5 initially). Reply ONLY with one JSON array of 5 decimal
+numbers in [-1,1], in order [a,b,c,p,q]."""
+
+
+def vector_body(response):
+    match = re.search(r'\[[^\[\]]{1,180}\]', response)
+    if not match:
+        raise ValueError('missing vector')
+    values = json.loads(match.group())
+    if len(values) != 5 or not all(type(v) in (int,float) and math.isfinite(v) and abs(v)<=1 for v in values):
+        raise ValueError('expected five finite weights in [-1,1]')
+    src = inspect.getsource(policy).split('\n',1)[1]
+    code = f"""    weights = {values}
+    a,b,c,p,q = weights
+    raw = -(a+p*progress)*depot - (b+q*progress)*mean - c*near
+    bias = raw - np.mean(raw)"""
+    return src.replace('    bias = 0 * near',code)
 
 
 def compile_body(body):

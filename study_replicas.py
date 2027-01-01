@@ -11,7 +11,7 @@ from study_guard import memory
 FLAGS = {'v3': ['--rt','--residual'], 'base': [], 'rt': ['--rt'], 'v2': ['--rt','--counterfactual']}
 
 
-def admit(events, label):
+def admit(events, label, parallel_versions=False):
     start = None
     last = None
     previous = None
@@ -21,7 +21,11 @@ def admit(events, label):
         if e['start'] or previous is None or e['time']-previous > 25 or e['memory'] >= 90:
             start = e['time']
         previous = e['time']
-    return previous is not None and (last in (label, label+'_pair') or previous-start >= 1200)
+    versions = {f'{prefix}_{mode}' for prefix in ('ds','gpt')
+                for mode in ('base','rt','v2','v3','v4','v5')}
+    same_task = label in versions and last in {v+s for v in versions for s in ('','_pair','_triple')}
+    return previous is not None and events[-1]['memory'] < 90 and (last in (label, label+'_pair') or previous-start >= 1200
+                                     or (parallel_versions and same_task))
 
 
 def main():
@@ -37,12 +41,17 @@ def main():
     data = Path('tsp_instances_train_100.pkl').resolve(strict=True)
     script = Path(__file__).with_name('tsp_study.py').resolve(strict=True)
     os.environ['TSP_DEFER_PLOTS'] = '1'
-    rollout = sys.argv[2:] == ['--rollout']
-    if sys.argv[2:] and not rollout:
+    parallel_versions = '--parallel-versions' in sys.argv[2:]
+    options = [arg for arg in sys.argv[2:] if arg != '--parallel-versions']
+    rollout = options in (['--rollout'],['--vector'])
+    pair = options[0] if len(options)==1 and options[0] in FLAGS else None
+    if options and not rollout and not pair:
         raise ValueError('unknown condition')
-    pending = ['v4'] if rollout else list(FLAGS)
+    pending = [('v5' if options == ['--vector'] else 'v4')] if rollout else list(FLAGS)
+    if pair:
+        pending = [pair]
     if rollout:
-        FLAGS['v4'] = ['--rt', '--rollout']
+        FLAGS[pending[0]] = ['--rt', options[0]]
     jobs = {}
     failures = []
     def check(label, start=False):
@@ -57,7 +66,7 @@ def main():
     try:
         while pending or jobs:
             tick = time.monotonic()
-            check(short+('_rollout' if rollout else '_replicas'))
+            check(short+('_'+options[0][2:] if rollout else '_replicas'))
             for label, job in list(jobs.items()):
                 if job.poll() is not None:
                     if job.returncode:
@@ -75,7 +84,10 @@ def main():
                         pass
                     else:
                         events = [json.loads(line) for line in history.read_text().splitlines() if line]
-                        if admit(events, label):
+                        if admit(events, label, parallel_versions):
+                            if any((Path('replicas')/name).exists() for name in
+                                   ([label] if rollout else [])+[label+'_r2', label+'_r3']):
+                                raise FileExistsError('Existing replicate directory: '+label)
                             check(label+('_triple' if rollout else '_pair'), True)
                             for run in ((1,2,3) if rollout else (2,3)):
                                 name = label if run == 1 else f'{label}_r{run}'

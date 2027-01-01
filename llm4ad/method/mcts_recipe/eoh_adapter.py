@@ -205,7 +205,12 @@ class EoHRecipeExpander:
                     suggestion = self._batch_hint
                 else:
                     suggestion = self._reflect(refs, population, recipe)
-            if recipe.values.get("rollout"):
+            vector = recipe.values.get("vector_policy")
+            if vector:
+                from .rollout import vector_body, vector_prompt
+                ranked = sorted(population.individuals,key=lambda f:f.score,reverse=True)
+                prompt = vector_prompt(refs, ranked, suggestion, sample_order, operator)
+            elif recipe.values.get("rollout"):
                 from .rollout import prompt as rollout_prompt
                 prompt = rollout_prompt(refs, suggestion, operator)
             elif recipe.values.get("residual"):
@@ -215,10 +220,18 @@ class EoHRecipeExpander:
             else:
                 prompt = self._generation_prompt(refs, suggestion, operator)
             with self._capture_token_usage() as evolution_usage:
-                thought, function = self.sampler.get_thought_and_function(prompt)
+                if vector:
+                    raw = self.sampler.llm.draw_sample(prompt)
+                    function = TextFunctionProgramConverter.program_to_function(
+                        copy.deepcopy(self.template_program) if not isinstance(self.template_program,str)
+                        else TextFunctionProgramConverter.text_to_program(self.template_program))
+                    function.body = vector_body(raw)
+                    thought = "{Use a phase-dependent additive bias in greedy rollout.}"
+                else:
+                    thought, function = self.sampler.get_thought_and_function(prompt)
             if thought is None or function is None:
                 return None
-            if recipe.values.get("rollout"):
+            if recipe.values.get("rollout") and not vector:
                 from .rollout import compile_body
                 function.body = compile_body(function.body)
             program = TextFunctionProgramConverter.function_to_program(
@@ -227,6 +240,8 @@ class EoHRecipeExpander:
                 return None
             prepared = True
         except Exception as exc:
+            if recipe.values.get("vector_policy"):
+                print('Vector rejection',sample_order,type(exc).__name__,flush=True)
             if self.debug_mode:
                 print(f"DEBUG: candidate generation failed: {exc}")
             return None
@@ -444,7 +459,12 @@ Import numpy as np inside the function. destination_node is the final depot."""
             if recipe.values.get("rollout"):
                 from .rollout import expression
                 evidence = '\n'.join(f'{f.score:.6f}: {expression(f.body)}' for f in (ranked[0],ranked[-1]))
-                focus += (" Reflect on a greedy rollout bias added to each future edge cost. "
+                if recipe.values.get('vector_policy'):
+                    focus += (" Reflect on five weights for depot distance, mean distance, isolation, "
+                              "late depot shift, late mean shift. Positive favors earlier visits. "
+                              "Suggest a sign and magnitude adjustment.")
+                else:
+                    focus += (" Reflect on a greedy rollout bias added to each future edge cost. "
                           "Negative visits earlier. Features: depot distance, mean remaining distance, "
                           "nearest neighbor distance, progress. Constant shifts do nothing.")
             if recipe.values.get("counterfactual"):

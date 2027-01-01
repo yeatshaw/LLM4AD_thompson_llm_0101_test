@@ -18,8 +18,9 @@ def memory():
 
 def main():
     label = sys.argv[1]
-    token = sys.stdin.readline().strip()
-    if len(token) != 64:
+    offline = sys.argv[2:3] == ['--offline-test']
+    token = '' if offline else sys.stdin.readline().strip()
+    if not offline and len(token) != 64:
         raise ValueError("Missing token")
     directory = Path('guard')
     directory.mkdir(exist_ok=True)
@@ -60,8 +61,9 @@ def main():
         raise RuntimeError("High memory")
     lock.close()
     with open(label+'.out','xb') as out:
-        script = os.environ.get("STUDY_SCRIPT", "tsp_study.py")
-        proc = subprocess.Popen([sys.executable,'-Bu',script,*sys.argv[2:]],
+        script = (str(Path(__file__).with_name('study_test.py')) if offline
+                  else os.environ.get("STUDY_SCRIPT", "tsp_study.py"))
+        proc = subprocess.Popen([sys.executable,'-Bu',script,*sys.argv[3 if offline else 2:]],
                                 stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT)
         try:
             proc.stdin.write((token+'\n').encode())

@@ -42,6 +42,14 @@ over the pre-branch global record plus 25% normalized parent gain, minus
 Scores rounded to seven decimals approximate diversity. This variant
 spends additional evaluation CPU and changes the search space.
 
+With `--rt --vector` (v5), the model searches a five-parameter family
+instead of writing a whole Python function. Inspired by
+[OPRO](https://arxiv.org/abs/2309.03409), each prompt includes previous
+vectors and their training scores. Three coefficients weight depot,
+periphery and isolation, and two shift the first two weights with tour
+progress. Biases are centered before clipping. The router is unchanged
+from v4. Each proposed vector costs one attempt, even when invalid.
+
 ## Reproduction
 
 Use Python 3.12, NumPy, matplotlib and pytest. Supply a trusted pickle
@@ -61,10 +69,10 @@ Run generated code in an isolated environment without sensitive files.
   ds_base.jsonl, ds_rt.jsonl, gpt_base.jsonl and gpt_rt.jsonl.
   Include ds_v2.jsonl and gpt_v2.jsonl for the counterfactual variant
   and ds_v3.jsonl and gpt_v3.jsonl for the residual variant. Use ds_v4.jsonl
-  and gpt_v4.jsonl for rollout.
+  and gpt_v4.jsonl for rollout, ds_v5.jsonl and gpt_v5.jsonl for vector search.
   For runs 2 and 3 append _r2 and _r3 before .jsonl respectively.
   Run `python study_compare.py DIRECTORY` for a progress summary only.
-  Use `python study_compare.py DIRECTORY --final` after all 30 runs complete.
+  Use `python study_compare.py DIRECTORY --final` after all 36 runs complete.
   For a single finished variant across both models use `--version v3`.
   The plots show the three-run mean with one sample standard deviation
   on either side. CSVs retain the three observations and sample variance.
@@ -90,3 +98,17 @@ replay before evaluating the same program on TSP50/100/200/500/1000.
 The datasets follow tsp_instances_train_100.pkl and tsp_instances_test_N.pkl.
 Missing routes invalidate a split. The digest verifies program identity
 only and does not sandbox the code.
+
+For trusted winners, use `--workers 10` to evaluate independent instances
+in separate processes. Use the reserved name `rollout_control` to evaluate
+the included non-LLM heuristic. Use `--summary` after all three test runs.
+
+## Concurrent runs on Windows
+
+In a shared study working directory with tsp_instances_train_100.pkl,
+`python study_replicas.py deepseek --vector --parallel-versions` admits
+three independent v5 trials alongside other TSP technical variants.
+Use `--rollout` for v4. A positional base, rt, v2 or v3 runs only trials
+2 and 3 for an existing initial trial. Each condition has a separate output
+directory. Coordinators share the admission lock and memory stop marker.
+The parallel flag applies to technical variants of this TSP study only.

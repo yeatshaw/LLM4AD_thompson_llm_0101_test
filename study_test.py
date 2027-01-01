@@ -6,6 +6,9 @@ import math
 import pickle
 import csv
 import statistics
+import inspect
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from pathlib import Path
 
 
@@ -52,40 +55,75 @@ def summarize(root, name, reference=None):
     return rows
 
 
+def eval_one(source, row):
+    from llm4ad.task.optimization.tsp_construct.evaluation import TSPEvaluation
+    return TSPEvaluation._evaluate_data(TSPEvaluation._load_heuristic(source), row)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('root', type=Path)
     parser.add_argument('name')
     parser.add_argument('data', type=Path)
     parser.add_argument('--reviewed-sha256')
+    parser.add_argument('--reviewed-replicas', nargs=2, metavar=('RUN2_SHA','RUN3_SHA'))
     parser.add_argument('--summary', action='store_true')
     parser.add_argument('--reference', nargs=5, type=float)
+    parser.add_argument('--workers', type=int, default=1, choices=range(1,11))
     args = parser.parse_args()
     if args.summary:
         for row in summarize(args.root,args.name,args.reference):
             print(row)
         return
-    best = winner(args.root, args.name)
+    if args.reviewed_replicas:
+        import subprocess
+        import sys
+        if args.name not in {m+'_'+v for m in ('gpt','ds') for v in ('base','rt','v2','v3','v4','v5')}:
+            raise ValueError('Expected model and condition prefix')
+        jobs = [subprocess.Popen([sys.executable,'-Bu',__file__,str(args.root),
+                                 f'{args.name}_r{run}',str(args.data),'--reviewed-sha256',digest,
+                                 '--workers',str(args.workers)])
+                for run,digest in enumerate(args.reviewed_replicas,2)]
+        if any([job.wait() for job in jobs]):
+            raise RuntimeError('At least one replica failed')
+        return
+    control = args.name == 'rollout_control'
+    if control:
+        from rollout_control import select_next_node
+        best = dict(program=inspect.getsource(select_next_node),sample_order=None,score=None)
+    else:
+        best = winner(args.root, args.name)
     source = best['program']
     digest = hashlib.sha256(source.encode()).hexdigest()
-    if not args.reviewed_sha256:
+    if not control and not args.reviewed_sha256:
         print(source, digest)
         return
-    if args.reviewed_sha256 != digest:
+    if not control and args.reviewed_sha256 != digest:
         raise ValueError('Winner differs from reviewed source')
     from llm4ad.task.optimization.tsp_construct.evaluation import TSPEvaluation
     report = dict(sample_order=best['sample_order'], sha256=digest, train_score=best['score'], results={})
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        evaluate_splits(args, source, report, pool, TSPEvaluation)
+
+
+def evaluate_splits(args, source, report, pool, evaluation):
     for split in ['train_100', 'test_50', 'test_100', 'test_200', 'test_500', 'test_1000']:
         path = args.data / ('tsp_instances_'+split+'.pkl')
         with path.open('rb') as f:
-            data = TSPEvaluation._validate_datasets([r[:2] for r in pickle.load(f)])
+            data = evaluation._validate_datasets([r[:2] for r in pickle.load(f)])
         if not data or any(len(r[0]) != int(split.split('_')[1]) for r in data):
             raise ValueError(split)
-        distances = [TSPEvaluation._evaluate_data(TSPEvaluation._load_heuristic(source), row) for row in data]
+        if args.workers == 1:
+            distances = [eval_one(source, row) for row in data]
+        else:
+            distances = list(pool.map(eval_one,repeat(source),data))
         del data
         mean = math.fsum(distances)/len(distances) if None not in distances else None
-        if split == 'train_100' and (mean is None or not math.isclose(mean, -best['score'], rel_tol=1e-10)):
-            raise ValueError('Training replay mismatch')
+        if split == 'train_100':
+            if mean is None or (report['train_score'] is not None and
+                                not math.isclose(mean, -report['train_score'], rel_tol=1e-10)):
+                raise ValueError('Training replay mismatch')
+            report['train_score'] = -mean
         report['results'][split] = dict(mean=mean, distances=distances)
         print(args.name, split, len(distances), mean, flush=True)
         (args.root / (args.name+'.test.json')).write_text(json.dumps(report, indent=2), encoding='utf8')

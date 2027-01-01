@@ -34,9 +34,9 @@ def test_tied_route():
     assert policy.select(state, ['preserve'])[0] == ['preserve']
 
 
-@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4'])
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5'])
 def test_shared_reflection(tmp_path, variant):
-    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4')
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5')
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)
@@ -50,6 +50,8 @@ def test_shared_reflection(tmp_path, variant):
             hints.append(prompt)
             return 'Prefer short edges'
         i = next(sequence)
+        if str(prompt).startswith('TSP greedy rollout'):
+            return json.dumps([i/20,0.2,0.1,-0.1,0])
         if 'Return exactly this format, keeping braces' in str(prompt):
             return ('thought: {isolation}\n```python\ndef select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):\n'
                     f'    return -0.0{i} * near\n```')
@@ -63,7 +65,7 @@ def test_shared_reflection(tmp_path, variant):
     assert 0 < len(hints) < 9
     assert last['last_sample_order'] == 12
     assert last['total_reported_tokens'] == (12 + len(hints))*9
-    if variant == 'v4':
+    if variant in ('v4','v5'):
         assert any('shortlist' in f.read_text() for f in tmp_path.rglob('sample_*.json'))
 
 
@@ -124,3 +126,22 @@ def test_rollout_control_equivalence():
     for invalid in ['return open("abc")','return np.load("file")','return np.ones(19)','return d ** 100']:
         with pytest.raises(ValueError):
             compile_body(invalid)
+
+
+def test_parallel_versions_only_for_tsp():
+    from study_replicas import admit
+    recent = [dict(start=True,time=1,label='ds_v4_triple',memory=10)]
+    assert admit(recent,'ds_v5',True)
+    assert not admit(recent,'other_task',True)
+    assert not admit([dict(recent[0], memory=90)],'ds_v5',True)
+    assert not admit(recent,'ds_v5',False)
+    recent[0]['label'] = 'other_task'
+    assert not admit(recent,'ds_v5',True)
+
+
+def test_vector_bounds():
+    from llm4ad.method.mcts_recipe.rollout import vector_body, expression
+    assert expression(vector_body('[0,0,0,1,-1]')) == '[0, 0, 0, 1, -1]'
+    for raw in ('[1,2]', '[1,2,0,0,0]', '[0,0,0,0,NaN]', '[true,0,0,0,0]'):
+        with pytest.raises(ValueError):
+            vector_body(raw)
