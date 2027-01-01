@@ -156,6 +156,7 @@ class RecipeSelectionAdapter:
         self.enabled = bool(self.config.get("enabled", False))
         self.strategy = self.config.get("strategy", "linear_thompson_sampling")
         self.cost_aware = self.strategy == "token_thompson"
+        self.tie_aware = bool(self.config.get("tie_aware", False))
         if self.cost_aware and not self.enabled:
             raise ValueError("token_thompson requires adaptive selection")
         if self.strategy not in ("linear_thompson_sampling", "uniform", "fixed_branching", "token_thompson"):
@@ -193,11 +194,16 @@ class RecipeSelectionAdapter:
         return float(np.max(values)), float(np.mean(values)), float(np.std(values))
 
     def context(self, depth, stagnation, scores):
+        scores = list(scores)
         best, mean, std = self.statistics(scores)
         if self.cost_aware:
             scale = max(abs(best), abs(mean), 1e-9)
+            # On negative tour lengths best/scale duplicates the relative gap.
+            # Use the fraction tied with the elite as a collapse signal instead.
+            feature = (float(np.mean(np.isclose(scores, best, rtol=1e-7, atol=1e-10)))
+                       if self.tie_aware else best/scale)
             return [depth/(depth+5), stagnation/(stagnation+2),
-                    best/scale, np.tanh(10*(best-mean)/scale).item(),
+                    feature, np.tanh(10*(best-mean)/scale).item(),
                     np.tanh(10*std/scale).item()]
         return [float(depth), float(stagnation), best, mean, std]
 
@@ -228,6 +234,9 @@ class RecipeSelectionAdapter:
             return random.sample(candidates, k=min(count, len(candidates))), {}
         if not self.enabled:
             return candidates, {}
+        if (self.cost_aware and self.tie_aware and state[2] >= 0.8 and
+                'preserve' in candidates and len(candidates) > count):
+            candidates.remove('preserve')
         if self.allow_repeated_recipes:
             return self.router.select_with_replacement(state, candidates, count), {}
         return self.router.select_top_k(state, candidates, count)
@@ -240,6 +249,7 @@ class RecipeSelectionAdapter:
         return {
             "enabled": self.enabled,
             "strategy": self.strategy,
+            "tie_aware": self.tie_aware,
             "allow_repeated_recipes": self.allow_repeated_recipes,
             "recipes_per_expansion": self.recipe_count,
             "prior_precision": (self.router.prior_precision if self.router else None),

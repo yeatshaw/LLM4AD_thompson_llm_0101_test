@@ -1,5 +1,6 @@
 import itertools
 import json
+import pytest
 from pathlib import Path
 
 from tsp_study import HttpsApi, TSPEvaluation, rt_config
@@ -24,8 +25,18 @@ def test_router():
     assert restored.state_dict() == policy.state_dict()
 
 
-def test_shared_reflection(tmp_path):
-    config = rt_config('mock', Path('unused'), tmp_path)
+def test_tied_route():
+    policy = RecipeSelectionAdapter(['preserve','repair','diversify'], dict(
+        strategy='token_thompson', enabled=True, tie_aware=True, recipes_per_expansion=1))
+    state = policy.context(1, 0, [-9]*8 + [-10, -12])
+    assert state[2] == .8
+    assert policy.select(state, ['preserve','repair'])[0] == ['repair']
+    assert policy.select(state, ['preserve'])[0] == ['preserve']
+
+
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3'])
+def test_shared_reflection(tmp_path, variant):
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3')
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)
@@ -49,3 +60,12 @@ def test_shared_reflection(tmp_path):
     assert 0 < len(hints) < 9
     assert last['last_sample_order'] == 12
     assert last['total_reported_tokens'] == (12 + len(hints))*9
+
+
+def test_inclusive_cost_by_order(tmp_path):
+    from study_compare import history
+    path = tmp_path / 'attempts.jsonl'
+    path.write_text('{"sample_order":2,"tokens":324,"score":-9.64}\n'
+                    '{"sample_order":1,"tokens":403,"score":null}\n'
+                    '{"sample_order":4,"tokens":100,"score":-8}\n', encoding='utf8')
+    assert history(path)[0] == [(1, 0, None, 403), (2, 403, -9.64, 727)]

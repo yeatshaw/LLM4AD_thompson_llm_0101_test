@@ -22,6 +22,15 @@ and c the reported branch tokens divided by 10000. Credit is
 `tanh(d/max(0.002*abs(parent_best),1e-9))/sqrt(max(1,c)) - 0.1*c/(1+c)`.
 Infeasible branches receive -1. These constants are experimental choices.
 
+With `--rt --counterfactual` (v2), the fraction of the population tied with
+the elite replaces the relative best feature. When at least 80% tie,
+the router avoids preservation if another action is available. Five
+counterfactual questions rotate inside the selected branch.
+With `--rt --residual` (v3), the same router uses the best selected parent
+and an explicit NumPy next-city scaffold. The model generates a signed
+distance correction. The scaffold adds TSP-specific prior knowledge,
+so gains cannot be attributed solely to the reflection policy.
+
 ## Reproduction
 
 Use Python 3.12, NumPy, matplotlib and pytest. Supply a trusted pickle
@@ -39,12 +48,27 @@ Run generated code in an isolated environment without sensitive files.
   in a shared working directory per host. Reuse that directory for admission checks.
 * Copy each run's attempts.jsonl into a comparison directory as
   ds_base.jsonl, ds_rt.jsonl, gpt_base.jsonl and gpt_rt.jsonl.
-  Run `python study_compare.py DIRECTORY` for the two charts and summary.
+  Include ds_v2.jsonl and gpt_v2.jsonl for the counterfactual variant
+  and ds_v3.jsonl and gpt_v3.jsonl for the residual variant.
+  Run `python study_compare.py DIRECTORY` for the charts and summary.
 * Run `python -m pytest tests/test_tsp_study.py` for offline checks.
 
 Every generation attempt counts toward 1000. Only contiguous completed
-prefixes enter the plots. Sample n is plotted at the sum of reported input
-and output tokens strictly before n, including rejected attempts and
-reflection. Unreported provider costs are unknown. At matched budgets the
+prefixes enter the plots. Use score_token_inclusive.png and the *_token_inclusive
+summary for matched budgets. They count reported input and output tokens through
+sample n, including rejected attempts and reflection. The legacy score_token.png
+excludes the current attempt and can show gains too early.
+Unreported provider costs are unknown. At matched budgets the
 last observed best is carried forward without interpolation.
 One run per condition cannot establish statistical significance.
+
+## Frozen-winner evaluation
+
+Copy the RT run's sample_best.json as NAME.best.json next to NAME.jsonl.
+Use `python study_test.py DIRECTORY NAME DATA_DIRECTORY` to inspect the
+first training-best program in sample order and its SHA256. After review,
+repeat with `--reviewed-sha256 DIGEST` in isolation. This checks training
+replay before evaluating the same program on TSP50/100/200/500/1000.
+The datasets follow tsp_instances_train_100.pkl and tsp_instances_test_N.pkl.
+Missing routes invalidate a split. The digest verifies program identity
+only and does not sandbox the code.

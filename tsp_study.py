@@ -16,7 +16,7 @@ from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported
 MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 
 
-def rt_config(model, pairs, root):
+def rt_config(model, pairs, root, *, counterfactual=False, residual=False):
     from example.tasks.tsp_construct.mcts_recipe_config import MCTS_RECIPE_CONFIG
     config = copy.deepcopy(MCTS_RECIPE_CONFIG)
     config.update(log_dir=str(root), operators=("e1", "e2"))
@@ -34,6 +34,12 @@ def rt_config(model, pairs, root):
     }
     config["recipes"] = {name: dict(batch_focus=focus, comparison=True, refineevo_experience=False)
                          for name, focus in focuses.items()}
+    if counterfactual or residual:
+        config["adaptive"]["tie_aware"] = True
+        for recipe in config["recipes"].values():
+            recipe["counterfactual"] = True
+            if residual:
+                recipe["residual"] = True
     return config
 
 
@@ -90,13 +96,19 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
+    parser.add_argument('--counterfactual', action='store_true')
+    parser.add_argument('--residual', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
+    if (args.counterfactual or args.residual) and not args.rt:
+        parser.error("RT variants require --rt")
+    if args.counterfactual and args.residual:
+        parser.error("Choose one RT variant")
     with open(args.data, 'rb') as f:
         rows = pickle.load(f)
     assert len(rows) == 50 and all(row[1].shape == (100, 100) for row in rows)
     # Discard only the optional reference length, never alter distances.
-    pairs = Path('train_pairs_' + args.model + ('_rt' if args.rt else '') + '.pkl')
+    pairs = Path('train_pairs_' + args.model + ('_v3' if args.residual else '_rt' if args.rt else '') + '.pkl')
     pairs.write_bytes(pickle.dumps([row[:2] for row in rows], protocol=4))
     evaluation = TSPEvaluation(dataset_path=pairs, timeout_seconds=600)
     model = MODELS[args.model]
@@ -109,7 +121,11 @@ def main():
     if args.rt:
         from example.tasks.mcts_recipe_runner import common_options, run_task
         root = Path('logs/tsp/eoh_rt/constructive') / model / 'run_1'
-        cfg = rt_config(model, pairs, root)
+        if args.counterfactual:
+            root = Path('counterfactual') / root
+        if args.residual:
+            root = Path('residual') / root
+        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual)
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return

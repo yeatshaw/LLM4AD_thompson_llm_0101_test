@@ -205,7 +205,12 @@ class EoHRecipeExpander:
                     suggestion = self._batch_hint
                 else:
                     suggestion = self._reflect(refs, population, recipe)
-            prompt = self._generation_prompt(refs, suggestion, operator)
+            if recipe.values.get("residual"):
+                prompt = self._residual_prompt(refs, suggestion, sample_order, operator)
+            elif recipe.values.get("counterfactual"):
+                prompt = self._contrast_prompt(refs, suggestion, sample_order, operator)
+            else:
+                prompt = self._generation_prompt(refs, suggestion, operator)
             with self._capture_token_usage() as evolution_usage:
                 thought, function = self.sampler.get_thought_and_function(prompt)
             if thought is None or function is None:
@@ -342,6 +347,63 @@ class EoHRecipeExpander:
             future.result()
         return evaluated
 
+    @staticmethod
+    def _residual_prompt(refs, hint, order, operator):
+        parent = max(refs, key=lambda f: f.score)
+        direction = (
+            "Reward cities far from the depot early, keeping a cheap return for later.",
+            "Subtract a fraction of mean distance to remaining cities to visit peripheral nodes early.",
+            "Reward isolation measured by nearest nonself neighbor distance, moderated by distance to depot.",
+            "Prefer low two-edge cost but penalize leaving a remote cluster behind.",
+            "Combine two complementary signals from the parent and advice, tuning their relative weights.",
+        )[(order-1) % 5]
+        edit = "Replace a feature" if operator == "e1" else "Tune a feature"
+        return f"""Minimize Euclidean TSP closed tour length. Parent score {parent.score:.5f} (higher better):
+{str(parent.body)[:700]}
+Reflection: {hint}
+{edit}. {direction}
+Rank by travel distance plus a signed correction in distance units. Keep corrections
+small enough to avoid long jumps. Use only NumPy, vectorized, no loops or search.
+Return exactly this format, including literal curly braces around your description.
+Replace the comment with working code. No extra text.
+thought: {{one short description of the change}}
+```python
+def select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):
+    import numpy as np
+    u = unvisited_nodes
+    if len(u) == 1:
+        return int(u[0])
+    d = distance_matrix[current_node, u]
+    depot = distance_matrix[destination_node, u]
+    # define vector correction here
+    return int(u[np.argmin(d + correction)])
+```"""
+
+    def _contrast_prompt(self, refs, hint, order, operator):
+        """Compact prompt with different, falsifiable tests of the shared advice."""
+        evidence = '\n'.join(f"{f.score:.5f}: {str(f.body)[:850]}" for f in refs)
+        lens = (
+            "Test whether postponing a candidate would lose a cheap connection to it.",
+            "Consider how isolated the next city is from its nearest remaining alternatives.",
+            "Estimate the change in future exit cost, excluding self distances.",
+            "Consider a city that is better visited now than on the return leg.",
+            "Test when an extra step now prevents a long jump later.",
+        )[(order-1) % 5]
+        instruction = ("Design a structurally different rule." if operator == "e1"
+                       else "Identify a common useful idea and extend it.")
+        return f"""Minimize total closed TSP tour length. Study these next-city rules and their negative mean lengths:
+{evidence}
+{instruction}
+Shared reflection: {hint}
+{lens}
+Invent a rule able to reverse the nearest-city ranking even on distinct distances.
+Keep immediate travel cost important. Use a small local correction with comparable units.
+Use vectorized NumPy only, no nested loops, recursion, simulation or solvers.
+Return the actual city ID from unvisited_nodes (1D NumPy array), handle one city.
+Respond only with thought: {{one sentence}} and a Python code block implementing
+def select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):
+Import numpy as np inside the function. destination_node is the final depot."""
+
     def _generate(self, refs, population, recipe, operator):
         """Compatibility wrapper for one candidate through the two-stage path."""
         candidate = self._prepare_candidate(
@@ -373,6 +435,12 @@ class EoHRecipeExpander:
             ranked = sorted(population.individuals, key=lambda f: f.score, reverse=True)
             evidence = '\n'.join(f"Score {f.score:.6g}: {str(f.body)[:1100]}"
                                  for f in (ranked[0], ranked[-1]))
+            if recipe.values.get("counterfactual"):
+                tied = sum(math.isclose(f.score, ranked[0].score, rel_tol=1e-7)
+                           for f in ranked)
+                focus += (f" {tied}/{len(ranked)} match the best score. "
+                          "Give a concrete situation where a slightly farther candidate "
+                          "should outrank a nearer one. Do not infer superiority from ties.")
             with self._capture_token_usage() as shared:
                 try:
                     hint = self.sampler.llm.draw_sample(
