@@ -16,7 +16,8 @@ from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported
 MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 
 
-def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False):
+def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False):
+    capped = capped or discounted
     vector = vector or capped
     rollout = rollout or vector
     from example.tasks.tsp_construct.mcts_recipe_config import MCTS_RECIPE_CONFIG
@@ -29,6 +30,8 @@ def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollo
     config["llm"].update(host="gateway", model=model, api_key_env=[], timeout=600)
     config["adaptive"].update(strategy="token_thompson", enabled=True,
                               recipes_per_expansion=1, posterior_scale=0.25)
+    if discounted:
+        config["adaptive"].update(discount=0.95, allow_repeated_recipes=True)
     focuses = {
         "preserve": "Isolate a successful local ranking signal and refine its scale.",
         "repair": "Identify a failure of greedy ranking that leaves an isolated city or costly final edge. Propose a safeguard.",
@@ -113,10 +116,11 @@ def main():
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
     parser.add_argument('--vector', action='store_true')
+    parser.add_argument('--discounted', action='store_true')
     parser.add_argument('--capped', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
-    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped)
+    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted)
     if any(variants) and not args.rt:
         parser.error("RT variants require --rt")
     if sum(variants) > 1:
@@ -146,9 +150,11 @@ def main():
             root = Path('rollout') / root
         if args.vector:
             root = Path('vector') / root
+        if args.discounted:
+            root = Path('discounted') / root
         if args.capped:
             root = Path('capped') / root
-        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped)
+        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped, discounted=args.discounted)
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return

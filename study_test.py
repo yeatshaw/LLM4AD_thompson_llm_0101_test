@@ -78,7 +78,7 @@ def main():
     if args.reviewed_replicas:
         import subprocess
         import sys
-        if args.name not in {m+'_'+v for m in ('gpt','ds') for v in ('base','rt','v2','v3','v4','v5','v6')}:
+        if args.name not in {m+'_'+v for m in ('gpt','ds') for v in ('base','rt','v2','v3','v4','v5','v6','v7')}:
             raise ValueError('Expected model and condition prefix')
         jobs = [subprocess.Popen([sys.executable,'-Bu',__file__,str(args.root),
                                  f'{args.name}_r{run}',str(args.data),'--reviewed-sha256',digest,

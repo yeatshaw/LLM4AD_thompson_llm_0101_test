@@ -8,6 +8,31 @@ from llm4ad.method.recipe_selection import RecipeSelectionAdapter
 from example.tasks.mcts_recipe_runner import run_task, common_options
 
 
+def test_discounted_router(tmp_path):
+    import numpy as np
+    cfg = rt_config('mock', Path('unused'), tmp_path, discounted=True)
+    arms = list(cfg['recipes'])
+    policy = RecipeSelectionAdapter(arms, cfg['adaptive'])
+    assert policy.allow_repeated_recipes and policy.router.discount == .95
+    x = [0.0] * 5
+    order = []
+    for _ in arms:
+        ids, _ = policy.select(x, arms)
+        order.extend(ids)
+        policy.update(ids[0], x, .5)
+    assert set(order) == set(arms)
+    first = order[0]
+    assert np.allclose(policy.router.A[first], np.diag([1+.95**2]+[1]*5))
+    assert policy.router.b[first][0] == pytest.approx(.5*.95**2)
+    restored = RecipeSelectionAdapter(arms)
+    restored.load_state_dict(json.loads(json.dumps(policy.state_dict())))
+    restored.update(first, x, -.5)
+    policy.update(first, x, -.5)
+    assert restored.state_dict() == policy.state_dict()
+    with pytest.raises(ValueError):
+        RecipeSelectionAdapter(arms, dict(cfg['adaptive'], discount=0))
+
+
 def test_router():
     ids = ['a','b','c']
     policy = RecipeSelectionAdapter(ids, dict(strategy="token_thompson", enabled=True,
@@ -34,9 +59,9 @@ def test_tied_route():
     assert policy.select(state, ['preserve'])[0] == ['preserve']
 
 
-@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6'])
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6','v7'])
 def test_shared_reflection(tmp_path, variant):
-    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6')
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6', discounted=variant=='v7')
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)
@@ -65,7 +90,7 @@ def test_shared_reflection(tmp_path, variant):
     assert 0 < len(hints) < 9
     assert last['last_sample_order'] == 12
     assert last['total_reported_tokens'] == (12 + len(hints))*9
-    if variant in ('v4','v5','v6'):
+    if variant in ('v4','v5','v6','v7'):
         assert any('shortlist' in f.read_text() for f in tmp_path.rglob('sample_*.json'))
 
 

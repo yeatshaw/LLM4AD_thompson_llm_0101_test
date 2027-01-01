@@ -16,7 +16,10 @@ class ContextualThompsonRouter:
     STATE_DIM = 5
 
     def __init__(self, recipe_ids, prior_precision=1.0,
-                 posterior_scale=0.5):
+                 posterior_scale=0.5, discount=1.0):
+        self.discount = float(discount)
+        if not 0 < self.discount <= 1:
+            raise ValueError("discount must lie in (0, 1]")
         self.recipe_ids = tuple(str(x) for x in recipe_ids)
         self.prior_precision = float(prior_precision)
         self.posterior_scale = float(posterior_scale)
@@ -108,6 +111,12 @@ class ContextualThompsonRouter:
         reward = float(reward)
         if not np.isfinite(reward):
             raise ValueError("router reward must be finite")
+        if self.discount < 1:
+            # Age all evidence by one completed branch, keeping the ridge prior.
+            prior = self.prior_precision * np.eye(len(features))
+            for arm in self.recipe_ids:
+                self.A[arm] = prior + self.discount * (self.A[arm] - prior)
+                self.b[arm] *= self.discount
         self.A[recipe_id] += np.outer(features, features)
         self.b[recipe_id] += reward * features
         self.trials[recipe_id] += 1
@@ -117,6 +126,7 @@ class ContextualThompsonRouter:
             "recipe_ids": list(self.recipe_ids),
             "prior_precision": self.prior_precision,
             "posterior_scale": self.posterior_scale,
+            "discount": self.discount,
             "state_dim": self.STATE_DIM,
             "A": {key: value.tolist() for key, value in self.A.items()},
             "b": {key: value.tolist() for key, value in self.b.items()},
@@ -131,6 +141,8 @@ class ContextualThompsonRouter:
             raise ValueError(
                 "adaptive router recipe ids do not match the checkpoint")
         saved_A = state.get("A", {})
+        if float(state.get("discount", 1.0)) != self.discount:
+            raise ValueError("router discount does not match checkpoint")
         saved_b = state.get("b", {})
         saved_trials = state.get("trials", {})
         for recipe_id in self.recipe_ids:
@@ -185,7 +197,8 @@ class RecipeSelectionAdapter:
             self.router = ContextualThompsonRouter(
                 self.recipe_ids,
                 prior_precision=float(self.config.get("prior_precision", 1.0)),
-                posterior_scale=float(self.config.get("posterior_scale", 0.5)))
+                posterior_scale=float(self.config.get("posterior_scale", 0.5)),
+                discount=self.config.get("discount", 1.0))
 
     @staticmethod
     def statistics(scores):
@@ -245,6 +258,9 @@ class RecipeSelectionAdapter:
                 'preserve' in candidates and len(candidates) > count):
             candidates.remove('preserve')
         if self.allow_repeated_recipes:
+            if self.router.discount < 1 and count == 1:
+                # Reuse across visits while keeping initial coverage across arms.
+                return self.router.select_top_k(state, candidates, 1)
             return self.router.select_with_replacement(state, candidates, count), {}
         return self.router.select_top_k(state, candidates, count)
 
@@ -258,6 +274,7 @@ class RecipeSelectionAdapter:
             "strategy": self.strategy,
             "tie_aware": self.tie_aware,
             "frontier_credit": self.frontier_credit,
+            "discount": self.router.discount if self.router else None,
             "allow_repeated_recipes": self.allow_repeated_recipes,
             "recipes_per_expansion": self.recipe_count,
             "prior_precision": (self.router.prior_precision if self.router else None),
