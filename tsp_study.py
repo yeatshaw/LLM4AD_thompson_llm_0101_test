@@ -16,7 +16,9 @@ from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported
 MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 
 
-def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False):
+def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False, insertion=False, plain=False):
+    insertion = insertion or plain
+    discounted = discounted or insertion
     capped = capped or discounted
     vector = vector or capped
     rollout = rollout or vector
@@ -56,6 +58,13 @@ def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollo
                         recipe["branch_limit"] = 2 * config["mcts"]["node_batch_size"]
             if residual:
                 recipe["residual"] = True
+    if insertion:
+        for name, focus in {
+            "preserve": "Preserve the best early priorities and tune late insertion.",
+            "repair": "Identify a tradeoff causing expensive late insertions.",
+            "diversify": "Challenge the dominant feature and vary its relative scale.",
+        }.items():
+            config["recipes"][name].update(batch_focus=focus, insertion=True, no_hint=plain)
     return config
 
 
@@ -116,11 +125,13 @@ def main():
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
     parser.add_argument('--vector', action='store_true')
+    parser.add_argument('--insertion', action='store_true')
+    parser.add_argument('--plain', action='store_true')
     parser.add_argument('--discounted', action='store_true')
     parser.add_argument('--capped', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
-    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted)
+    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted, args.insertion, args.plain)
     if any(variants) and not args.rt:
         parser.error("RT variants require --rt")
     if sum(variants) > 1:
@@ -150,11 +161,13 @@ def main():
             root = Path('rollout') / root
         if args.vector:
             root = Path('vector') / root
+        if args.insertion or args.plain:
+            root = Path('plain' if args.plain else 'insertion') / root
         if args.discounted:
             root = Path('discounted') / root
         if args.capped:
             root = Path('capped') / root
-        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped, discounted=args.discounted)
+        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped, discounted=args.discounted, insertion=args.insertion, plain=args.plain)
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return

@@ -201,13 +201,17 @@ class EoHRecipeExpander:
             # Front-loaded reflection. References without lineage parents use
             # the reference section; later generations use parents vs children.
             with self._capture_token_usage() as reflection_usage:
-                if recipe.values.get("batch_focus"):
+                if recipe.values.get("no_hint"):
+                    suggestion = ""
+                elif recipe.values.get("batch_focus"):
                     suggestion = self._batch_hint
                 else:
                     suggestion = self._reflect(refs, population, recipe)
             vector = recipe.values.get("vector_policy")
             if vector:
                 from .rollout import vector_body, vector_prompt
+                if recipe.values.get("insertion"):
+                    from .insertion import insertion_body as vector_body, insertion_prompt as vector_prompt
                 ranked = sorted(population.individuals,key=lambda f:f.score,reverse=True)
                 prompt = vector_prompt(refs, ranked, suggestion, sample_order, operator)
             elif recipe.values.get("rollout"):
@@ -227,6 +231,8 @@ class EoHRecipeExpander:
                         else TextFunctionProgramConverter.text_to_program(self.template_program))
                     function.body = vector_body(raw)
                     thought = "{Use a phase-dependent additive bias in greedy rollout.}"
+                    if recipe.values.get("insertion"):
+                        thought = "{Rank cities by separation, regret and insertion cost.}"
                 else:
                     thought, function = self.sampler.get_thought_and_function(prompt)
             if thought is None or function is None:
@@ -456,7 +462,7 @@ Import numpy as np inside the function. destination_node is the final depot."""
             with token_usage_lock:
                 token_usage_records.append(usage)
 
-        focus = recipe.values.get("batch_focus")
+        focus = None if recipe.values.get("no_hint") else recipe.values.get("batch_focus")
         first_order = None
         if focus:
             # Reserve before reflecting, charge shared advice exactly once even
@@ -468,7 +474,10 @@ Import numpy as np inside the function. destination_node is the final depot."""
             if recipe.values.get("rollout"):
                 from .rollout import expression
                 evidence = '\n'.join(f'{f.score:.6f}: {expression(f.body)}' for f in (ranked[0],ranked[-1]))
-                if recipe.values.get('vector_policy'):
+                if recipe.values.get('insertion'):
+                    from .insertion import DESCRIPTION
+                    focus += " " + DESCRIPTION + " Propose one coefficient adjustment."
+                elif recipe.values.get('vector_policy'):
                     focus += (" Reflect on five weights for depot distance, mean distance, isolation, "
                               "late depot shift, late mean shift. Positive favors earlier visits. "
                               "Suggest a sign and magnitude adjustment.")

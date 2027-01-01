@@ -59,9 +59,9 @@ def test_tied_route():
     assert policy.select(state, ['preserve'])[0] == ['preserve']
 
 
-@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6','v7'])
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain'])
 def test_shared_reflection(tmp_path, variant):
-    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6', discounted=variant=='v7')
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6', discounted=variant=='v7', insertion=variant=='v8', plain=variant=='v8plain')
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)
@@ -75,7 +75,7 @@ def test_shared_reflection(tmp_path, variant):
             hints.append(prompt)
             return 'Prefer short edges'
         i = next(sequence)
-        if str(prompt).startswith('TSP greedy rollout'):
+        if str(prompt).startswith(('TSP greedy rollout','TSP insertion')):
             return json.dumps([i/20,0.2,0.1,-0.1,0])
         if 'Return exactly this format, keeping braces' in str(prompt):
             return ('thought: {isolation}\n```python\ndef select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):\n'
@@ -87,11 +87,39 @@ def test_shared_reflection(tmp_path, variant):
              template_module='llm4ad.task.optimization.tsp_construct.template',
              **common_options(str(tmp_path),config))
     last = json.loads((tmp_path/'sample_best.json').read_text())[-1]
-    assert 0 < len(hints) < 9
+    assert (0 < len(hints) < 9) if variant != 'v8plain' else not hints
     assert last['last_sample_order'] == 12
     assert last['total_reported_tokens'] == (12 + len(hints))*9
-    if variant in ('v4','v5','v6','v7'):
+    if variant in ('v8','v8plain'):
+        assert any('separation' in f.read_text() for f in tmp_path.rglob('sample_*.json'))
+    elif variant in ('v4','v5','v6','v7'):
         assert any('shortlist' in f.read_text() for f in tmp_path.rglob('sample_*.json'))
+
+
+def test_insertion_plan_is_instance_local():
+    import numpy as np
+    from llm4ad.method.mcts_recipe.insertion import insertion_body
+    body = insertion_body('[0.4,1,0.1,-0.3,0]')
+    namespace = {}
+    exec("def select_next_node(current_node,destination_node,unvisited_nodes,distance_matrix):\n"+body, namespace)
+    choose = namespace['select_next_node']
+    rng = np.random.default_rng(3)
+    for size in (2,3,18,18):
+        x = rng.random((size,2))
+        d = np.linalg.norm(x[:,None] - x[None,:],axis=2)
+        u = np.arange(1,size)
+        path = [0]
+        while len(u):
+            nxt = choose(path[-1],0,u[::-1],d.copy())
+            assert nxt in u
+            u = u[u!=nxt]
+            path.append(nxt)
+        assert path+[0] == choose._path[1].tolist()
+        assert np.array_equal(d, choose._path[0])
+    first = path[1]
+    altered = d*2
+    assert choose(first,0,np.array(path[2:]),altered) in path[2:]
+    assert np.array_equal(choose._path[0],altered)
 
 
 def test_capped_parallel_rejections(tmp_path):
