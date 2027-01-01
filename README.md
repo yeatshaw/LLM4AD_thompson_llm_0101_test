@@ -58,12 +58,15 @@ The reference field is ignored. Do not pass untrusted pickle files.
 Run generated code in an isolated environment without sensitive files.
 
 * Check the data with `python tsp_study.py deepseek --check --data PATH`.
-* Set TSP_GATEWAY_HOST to your trusted HTTPS chat gateway hostname.
+* Online TSP runs use the existing local HTTPS endpoint at 127.0.0.1:19484.
+  Set TSP_GATEWAY_CA to its public PEM certificate path or place the public
+  certificate in batch_status/loopback-public.pem under the code directory.
+  The client bypasses HTTP proxies and rejects other gateway hosts.
   Supply its 64-character experiment credential via standard input from a
   secret manager. Never put it into the command line or a tracked file.
-* Run `python tsp_study.py deepseek --data PATH` and repeat with `--rt`.
-  Replace deepseek with gpt for the second pair. Use a fresh run directory.
-  Windows supervisors can use `python study_guard.py LABEL deepseek --data PATH`
+* Run `python tsp_study.py gpt --data PATH` and repeat with `--advice adaptive`.
+  DeepSeek training is disabled pending local gateway support. Use a fresh run directory.
+  Windows supervisors can use `python study_guard.py LABEL gpt --data PATH`
   in a shared working directory per host. Reuse that directory for admission checks.
 * Copy each run's attempts.jsonl into a comparison directory as
   ds_base.jsonl, ds_rt.jsonl, gpt_base.jsonl and gpt_rt.jsonl.

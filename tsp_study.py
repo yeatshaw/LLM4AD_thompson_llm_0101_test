@@ -16,6 +16,15 @@ from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported
 MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 
 
+def experiment_client(model, key):
+    host = '127.0.0.1:19484'
+    if os.environ.get('TSP_GATEWAY_HOST', host) != host:
+        raise ValueError('TSP experiments require the local HTTPS gateway')
+    if model != MODELS['gpt']:
+        raise ValueError('Model not enabled on the local chat gateway')
+    return HttpsApi(host=host, key=key, model=model, timeout=600)
+
+
 def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False, insertion=False, plain=False):
     insertion = insertion or plain
     discounted = discounted or insertion
@@ -166,8 +175,8 @@ def main():
     key = 'unused' if args.check else sys.stdin.readline().strip()
     if not args.check and len(key) != 64:
         raise ValueError('Missing gateway token')
-    host = 'unused' if args.check else os.environ['TSP_GATEWAY_HOST']
-    llm = HttpsApi(host=host, key=key, model=model, timeout=600)
+    llm = (HttpsApi(host='unused', key=key, model=model, timeout=600)
+           if args.check else experiment_client(model, key))
     if args.rt:
         from example.tasks.mcts_recipe_runner import common_options, run_task
         root = Path('logs/tsp/eoh_rt/constructive') / model / 'run_1'

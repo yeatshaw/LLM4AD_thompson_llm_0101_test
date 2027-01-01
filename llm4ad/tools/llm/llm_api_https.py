@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import http.client
+import ssl
+from pathlib import Path
 import json
 import os
 import time
@@ -50,6 +52,11 @@ class HttpsApi(LLM):
         self._thinking = thinking
         self._kwargs = kwargs
         self._cumulative_error = 0
+        self._local_context = None
+        if host == '127.0.0.1:19484':
+            cert = Path(os.environ.get('TSP_GATEWAY_CA') or
+                        Path(__file__).resolve().parents[3] / 'batch_status/loopback-public.pem')
+            self._local_context = ssl.create_default_context(cafile=str(cert))
 
     def draw_sample(self, prompt: str | Any, *args, **kwargs) -> str:
         """
@@ -114,7 +121,10 @@ class HttpsApi(LLM):
                              os.environ.get('https_proxy') or
                              os.environ.get('HTTP_PROXY') or
                              os.environ.get('http_proxy'))
-                if proxy_url:
+                if self._local_context is not None:
+                    conn = http.client.HTTPSConnection('127.0.0.1', 19484,
+                                                       timeout=self._timeout, context=self._local_context)
+                elif proxy_url:
                     proxy = urlparse(proxy_url if '://' in proxy_url
                                      else f'http://{proxy_url}')
                     if not proxy.hostname:

@@ -8,6 +8,35 @@ from llm4ad.method.recipe_selection import RecipeSelectionAdapter
 from example.tasks.mcts_recipe_runner import run_task, common_options
 
 
+def test_local_gateway_only(monkeypatch, tmp_path):
+    from tsp_study import experiment_client, MODELS
+    from llm4ad.tools.llm import llm_api_https as api
+    from unittest.mock import MagicMock
+    monkeypatch.setenv('TSP_GATEWAY_HOST', 'other.invalid')
+    with pytest.raises(ValueError):
+        experiment_client(MODELS['gpt'], 'fake')
+    monkeypatch.delenv('TSP_GATEWAY_HOST')
+    with pytest.raises(ValueError):
+        experiment_client(MODELS['deepseek'], 'fake')
+    monkeypatch.setenv('HTTPS_PROXY','http://other.invalid')
+    monkeypatch.setenv('TSP_GATEWAY_CA', str(tmp_path/'missing.pem'))
+    with pytest.raises(FileNotFoundError):
+        experiment_client(MODELS['gpt'], 'fake')
+    ctx = MagicMock()
+    monkeypatch.setattr(api.ssl,'create_default_context',ctx)
+    connect = MagicMock()
+    monkeypatch.setattr(api.http.client,'HTTPSConnection',connect)
+    conn = connect.return_value
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"choices":[{"message":{"content":"ok"}}]}'
+    client = experiment_client(MODELS['gpt'], 'fake')
+    assert client.draw_sample('hello') == 'ok'
+    connect.assert_called_once_with('127.0.0.1',19484,timeout=600,context=ctx.return_value)
+    conn.set_tunnel.assert_not_called()
+    assert conn.request.call_args.args[3]['Authorization'] == 'Bearer fake'
+
+
 def test_discounted_router(tmp_path):
     import numpy as np
     cfg = rt_config('mock', Path('unused'), tmp_path, discounted=True)
