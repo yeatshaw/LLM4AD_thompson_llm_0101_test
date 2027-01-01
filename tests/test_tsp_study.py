@@ -267,7 +267,7 @@ def test_pending_feedback_is_not_a_reward():
     assert set(policy.pending.values()) == {0}
 
 
-@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending','optional'])
+@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending','optional','memory'])
 def test_original_eoh_advice(tmp_path, mode, monkeypatch):
     from tsp_study import BudgetedEoH, Recorder
     from llm4ad.method.eoh_original.reflection_batch import BatchReflection
@@ -290,7 +290,7 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
                          num_samplers=10, num_evaluators=10)
     if mode!='base':
         method.reflection = BatchReflection(uniform=mode=='uniform',pending_aware=mode=='pending',
-                                            optional=mode=='optional')
+                                            optional=mode=='optional', memory=mode=='memory')
     method.run()
     rows = [json.loads(line) for line in (tmp_path/'attempts.jsonl').read_text().splitlines()]
     assert len(proposed)==len(rows)==43
@@ -340,6 +340,32 @@ def test_main_comparison_only_full_functions():
     assert all(r['token']['cutoff']==1000 for r in pending.values())
     assert pending['ds_v10_vs_v9']['token']['variant']==pytest.approx(-9.667)
     assert pending['gpt_v10_vs_v9b']['sample']['cutoff']==1000
+
+
+def test_memory_uses_only_finished_batches():
+    from llm4ad.method.eoh_original.reflection_batch import BatchReflection
+    from threading import Lock
+    from types import SimpleNamespace
+    pop = SimpleNamespace(_lock=Lock(), population=[SimpleNamespace(score=s,body=str(s))
+                                                   for s in (-9,-9,-10,-20)])
+    policy = BatchReflection(memory=True)
+    old = policy.reserve(1,pop,50)
+    assert 'Score -10.' in old.evidence and 'Score -20.' not in old.evidence
+    old.hint.set_result('old idea')
+    new = policy.reserve(11,pop,50)
+    assert 'old idea' not in new.evidence
+    new.hint.set_result('new idea')
+    for b in (new,old):
+        for _ in range(10):
+            policy.observe(b,-8.,90)
+    third = policy.reserve(21,pop,50)
+    assert 'new idea' in third.evidence and 'old idea' not in third.evidence
+    third.hint.set_result('failed idea')
+    for _ in range(10):
+        policy.observe(third,None,100)
+    evidence = policy.reserve(31,pop,50).evidence
+    assert 'failed idea' in evidence and 'new idea' in evidence
+    assert not BatchReflection(memory=True).lessons
 
 
 def test_recovery_targets():

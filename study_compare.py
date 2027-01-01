@@ -44,7 +44,7 @@ def compare(root):
     runs, report = {}, {}
     names = {'ds':'DeepSeek', 'gpt':'GPT-4o-mini'}
     for short, model in names.items():
-        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'):
+        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'):
             key = short+'_'+mode
             path = root/(key+'.jsonl')
             if path.exists():
@@ -55,7 +55,7 @@ def compare(root):
                 replica = root/(key+suffix+'.jsonl')
                 if replica.exists():
                     report[key+suffix] = history(replica)[1]
-    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11')]:
+    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12')]:
         keys = [short+'_base', short+'_'+mode]
         if not all(key in runs for key in keys):
             continue
@@ -133,8 +133,8 @@ def optional_metrics(groups, models):
                                              token_limit=limit) for m in models}
 
 
-def final_charts(root, version=None, pending=False, model=None, optional=False):
-    if model and not (version or optional):
+def final_charts(root, version=None, pending=False, model=None, optional=False, study=False):
+    if model and not (version or optional or study):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
     modes = MAIN + (("v10",) if pending else ())
@@ -147,6 +147,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False):
     if optional:
         modes = ('v10','v11')
         prefix = 'optional_'
+    if study:
+        modes = ('v9b','v9u','v9','v10','v11','v12')
+        prefix = 'study_'
     if model:
         prefix = model+'_'+prefix
     for short in models:
@@ -159,7 +162,12 @@ def final_charts(root, version=None, pending=False, model=None, optional=False):
                 raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
-        metrics = optional_metrics(groups,models) if optional else reflection_metrics(groups, pending)
+        if study:
+            limit = min(t[-1][3] for batch in groups.values() for t in batch)
+            metrics = {m+'_'+v+'_vs_v9b': matched_metrics(groups[m+'_v9b'], groups[m+'_'+v], token_limit=limit)
+                       for m in models for v in modes[1:]}
+        else:
+            metrics = optional_metrics(groups,models) if optional else reflection_metrics(groups, pending)
         (root/(prefix+'metrics.json')).write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
         axis, xlabel = AXES[idx]
@@ -171,15 +179,15 @@ def final_charts(root, version=None, pending=False, model=None, optional=False):
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
             for ax,short in zip(panels,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
-                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection'),
-                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818')):
+                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc')):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
                     if not version:
                         label = {'v9b':'EoH', 'v9u':'EoH + uniform reflection',
                                  'v9':'EoH + adaptive reflection', 'v10':'v10 · Pending-aware reflection',
-                                 'v11':'v11 · Optional reflection'}[mode]
+                                 'v11':'v11 · Optional reflection','v12':'v12 outcome memory'}[mode]
                     rows = list(aggregate(groups[name], idx))
                     if not version and idx == 3:
                         limit = next(iter(metrics.values()))['token']['cutoff']
@@ -210,16 +218,17 @@ def final_charts(root, version=None, pending=False, model=None, optional=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root',type=Path)
-    parser.add_argument('--model', choices=('ds','gpt'), help='Single model for --version or --optional')
+    parser.add_argument('--model', choices=('ds','gpt'), help='Single model for --version, --optional or --study')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--pending', action='store_true')
+    selection.add_argument('--study', action='store_true', help='Compare v9 through v12 to v9b')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
-    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'))
+    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'))
     args = parser.parse_args()
-    if args.model and not (args.version or args.optional):
-        parser.error('--model requires --version or --optional')
-    if args.final or args.version or args.pending or args.optional:
-        final_charts(args.root,args.version,args.pending,args.model,args.optional)
+    if args.model and not (args.version or args.optional or args.study):
+        parser.error('--model requires --version, --optional or --study')
+    if args.final or args.version or args.pending or args.optional or args.study:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study)
     else:
         compare(args.root)
