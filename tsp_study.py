@@ -1,0 +1,134 @@
+"""TSP100 experiment: enforce a shared cap on generation attempts."""
+import argparse
+import copy
+import json
+import os
+import pickle
+import sys
+import threading
+from pathlib import Path
+
+from llm4ad.method.eoh_original.eoh import EoH
+from llm4ad.task.optimization.tsp_construct import TSPEvaluation
+from llm4ad.tools.llm.llm_api_https import HttpsApi
+from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported_tokens
+
+MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
+
+
+def rt_config(model, pairs, root):
+    from example.tasks.tsp_construct.mcts_recipe_config import MCTS_RECIPE_CONFIG
+    config = copy.deepcopy(MCTS_RECIPE_CONFIG)
+    config.update(log_dir=str(root), operators=("e1", "e2"))
+    config["mcts"].update(max_sample_count=1000, pop_size=10, num_samplers=10,
+                          num_evaluators=10, node_batch_size=10, init_pop_size=10,
+                          initialization_mode="eoh", elite_pool_size=0)
+    config["evaluation"].update(mode="original", dataset_path=str(pairs.resolve()), timeout_seconds=600)
+    config["llm"].update(host="gateway", model=model, api_key_env=[], timeout=600)
+    config["adaptive"].update(strategy="token_thompson", enabled=True,
+                              recipes_per_expansion=1, posterior_scale=0.25)
+    focuses = {
+        "preserve": "Isolate a successful local ranking signal and refine its scale.",
+        "repair": "Identify a failure of greedy ranking that leaves an isolated city or costly final edge. Propose a safeguard.",
+        "diversify": "Challenge a shared assumption. Suggest an alternative using remaining-city geometry without expensive nested loops.",
+    }
+    config["recipes"] = {name: dict(batch_focus=focus, comparison=True, refineevo_experience=False)
+                         for name, focus in focuses.items()}
+    return config
+
+
+class Recorder:
+    def __init__(self, root):
+        self.root = root
+        self.progress = SampleConvergence(root)
+        self.local = threading.local()
+        self.lock = threading.Lock()
+
+    def record_parameters(self, *args):
+        pass  # Never serialize the client or its credentials.
+
+    def register_function(self, func, program):
+        self.local.score = func.score
+        self.local.program = program
+
+    def finish(self):
+        self.progress.finish()
+
+
+class BudgetedEoH(EoH):
+    issued = 0
+
+    def _continue_loop(self):
+        return self.issued < self._max_sample_nums
+
+    def _sample_evaluate_register(self, prompt):
+        rec = self._profiler
+        with rec.lock:
+            if not self._continue_loop():
+                return
+            self.issued += 1
+            order = rec.progress.reserve()
+        rec.local.score = rec.local.program = None
+        with self._sampler.llm.capture_token_usage() as usage:
+            try:
+                super()._sample_evaluate_register(prompt)
+            except Exception as exc:
+                print('candidate error', order, type(exc).__name__, flush=True)
+            finally:
+                tokens = reported_tokens(usage)
+                with rec.lock:
+                    row = dict(sample_order=order, tokens=tokens, score=rec.local.score,
+                               program=rec.local.program)
+                    with (rec.root / 'attempts.jsonl').open('a', encoding='utf8') as f:
+                        f.write(json.dumps(row) + '\n')
+                    rec.progress.record(order, tokens, score=rec.local.score)
+                    print(order, tokens, rec.local.score, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('model', choices=MODELS)
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--rt', action='store_true')
+    parser.add_argument('--data', default='tsp_instances_train_100.pkl')
+    args = parser.parse_args()
+    with open(args.data, 'rb') as f:
+        rows = pickle.load(f)
+    assert len(rows) == 50 and all(row[1].shape == (100, 100) for row in rows)
+    # Discard only the optional reference length, never alter distances.
+    pairs = Path('train_pairs_' + args.model + ('_rt' if args.rt else '') + '.pkl')
+    pairs.write_bytes(pickle.dumps([row[:2] for row in rows], protocol=4))
+    evaluation = TSPEvaluation(dataset_path=pairs, timeout_seconds=600)
+    model = MODELS[args.model]
+    root = Path('logs/tsp/eoh/constructive') / model / 'run_1'
+    key = 'unused' if args.check else sys.stdin.readline().strip()
+    if not args.check and len(key) != 64:
+        raise ValueError('Missing gateway token')
+    host = 'unused' if args.check else os.environ['TSP_GATEWAY_HOST']
+    llm = HttpsApi(host=host, key=key, model=model, timeout=600)
+    if args.rt:
+        from example.tasks.mcts_recipe_runner import common_options, run_task
+        root = Path('logs/tsp/eoh_rt/constructive') / model / 'run_1'
+        cfg = rt_config(model, pairs, root)
+        if args.check:
+            print('RT template', evaluation.evaluate(evaluation.template_program))
+            return
+        root.mkdir(parents=True, exist_ok=False)
+        return run_task(method_name="select_next_node",
+                        template_module="llm4ad.task.optimization.tsp_construct.template",
+                        evaluation=evaluation, llm=llm, task_type="tsp",
+                        **common_options(str(root), cfg))
+    method = BudgetedEoH(llm=llm, evaluation=evaluation, profiler=Recorder(root),
+                         max_sample_nums=1000, max_generations=None, pop_size=10,
+                         num_samplers=10, num_evaluators=10)
+    if args.check:
+        print('template', evaluation.evaluate(evaluation.template_program))
+        return
+    root.mkdir(parents=True, exist_ok=False)
+    method.run()
+    if method._profiler.progress.last_sample_order != 1000:
+        raise RuntimeError('Incomplete baseline')
+
+
+if __name__ == '__main__':
+    main()
