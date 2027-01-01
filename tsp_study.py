@@ -20,7 +20,7 @@ def experiment_client(model, key):
     host = '127.0.0.1:19484'
     if os.environ.get('TSP_GATEWAY_HOST', host) != host:
         raise ValueError('TSP experiments require the local HTTPS gateway')
-    if model != MODELS['gpt']:
+    if model not in MODELS.values():
         raise ValueError('Model not enabled on the local chat gateway')
     return HttpsApi(host=host, key=key, model=model, timeout=600)
 

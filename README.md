@@ -1,5 +1,7 @@
 # TSP constructive search with shared reflection
 
+[中文版本说明 · v1–v11 的核心思想、代码版本与对照关系](TSP_REFLECTION_VERSIONS.md)
+
 This research snapshot compares original LLM4AD EoH (E1/E2) and a
 recipe tree on 50 TSP100 instances. Higher scores mean shorter tours.
 The original operator prompts and tree prompts have separate parsers.
@@ -65,7 +67,8 @@ Run generated code in an isolated environment without sensitive files.
   Supply its 64-character experiment credential via standard input from a
   secret manager. Never put it into the command line or a tracked file.
 * Run `python tsp_study.py gpt --data PATH` and repeat with `--advice adaptive`.
-  DeepSeek training is disabled pending local gateway support. Use a fresh run directory.
+  Use `deepseek` for the Ark route after checking local gateway readiness.
+  Use a fresh run directory.
   Windows supervisors can use `python study_guard.py LABEL gpt --data PATH`
   in a shared working directory per host. Reuse that directory for admission checks.
 * Copy each run's attempts.jsonl into a comparison directory as

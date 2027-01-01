@@ -17,13 +17,14 @@ def test_local_gateway_only(monkeypatch, tmp_path):
         experiment_client(MODELS['gpt'], 'fake')
     monkeypatch.delenv('TSP_GATEWAY_HOST')
     with pytest.raises(ValueError):
-        experiment_client(MODELS['deepseek'], 'fake')
+        experiment_client('unsupported-model', 'fake')
     monkeypatch.setenv('HTTPS_PROXY','http://other.invalid')
     monkeypatch.setenv('TSP_GATEWAY_CA', str(tmp_path/'missing.pem'))
     with pytest.raises(FileNotFoundError):
         experiment_client(MODELS['gpt'], 'fake')
     ctx = MagicMock()
     monkeypatch.setattr(api.ssl,'create_default_context',ctx)
+    assert experiment_client(MODELS['deepseek'], 'fake')._model == 'deepseek-v4-flash-ga-260731'
     connect = MagicMock()
     monkeypatch.setattr(api.http.client,'HTTPSConnection',connect)
     conn = connect.return_value
