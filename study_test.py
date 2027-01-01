@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 import pickle
+import csv
+import statistics
 from pathlib import Path
 
 
@@ -21,13 +23,48 @@ def winner(root, name):
     return best
 
 
+def summarize(root, name, reference=None):
+    records = []
+    for suffix in ('','_r2','_r3'):
+        trial = name+suffix
+        record = json.loads((root/(trial+'.test.json')).read_text(encoding='utf8'))
+        best = winner(root,trial)
+        if record['sha256'] != hashlib.sha256(best['program'].encode()).hexdigest() or record['sample_order'] != best['sample_order']:
+            raise ValueError('Winner mismatch: '+trial)
+        records.append(record)
+    rows = []
+    for j,n in enumerate((50,100,200,500,1000)):
+        scores = []
+        for record in records:
+            split = record['results']['test_'+str(n)]
+            values = split['distances']
+            if len(values)!=50 or not all(v is not None and math.isfinite(v) and v>0 for v in values):
+                raise ValueError('Incomplete test set')
+            scores.append(statistics.mean(values))
+        mean = statistics.mean(scores)
+        target = reference[j] if reference else None
+        gain = 100*(target-mean)/target if target else None
+        rows.append([name,n,*scores,mean,statistics.stdev(scores),statistics.variance(scores),target,gain])
+    with (root/(name+'.triplet.csv')).open('w',encoding='utf8',newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['group','cities','run_1','run_2','run_3','mean','sd','variance','reference','gain_pct'])
+        writer.writerows(rows)
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('root', type=Path)
     parser.add_argument('name')
     parser.add_argument('data', type=Path)
     parser.add_argument('--reviewed-sha256')
+    parser.add_argument('--summary', action='store_true')
+    parser.add_argument('--reference', nargs=5, type=float)
     args = parser.parse_args()
+    if args.summary:
+        for row in summarize(args.root,args.name,args.reference):
+            print(row)
+        return
     best = winner(args.root, args.name)
     source = best['program']
     digest = hashlib.sha256(source.encode()).hexdigest()
