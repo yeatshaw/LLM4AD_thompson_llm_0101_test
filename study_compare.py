@@ -44,7 +44,7 @@ def compare(root):
     runs, report = {}, {}
     names = {'ds':'DeepSeek', 'gpt':'GPT-4o-mini'}
     for short, model in names.items():
-        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'):
+        for mode in ('base', 'rt', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'):
             key = short+'_'+mode
             path = root/(key+'.jsonl')
             if path.exists():
@@ -55,7 +55,7 @@ def compare(root):
                 replica = root/(key+suffix+'.jsonl')
                 if replica.exists():
                     report[key+suffix] = history(replica)[1]
-    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12')]:
+    for short, mode in [(s,m) for s in names for m in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13')]:
         keys = [short+'_base', short+'_'+mode]
         if not all(key in runs for key in keys):
             continue
@@ -179,15 +179,15 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
             for ax,short in zip(panels,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
-                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory'),
-                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc')):
+                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory','v13 reuse'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc','#00847b')):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
                     if not version:
                         label = {'v9b':'EoH', 'v9u':'EoH + uniform reflection',
                                  'v9':'EoH + adaptive reflection', 'v10':'v10 · Pending-aware reflection',
-                                 'v11':'v11 · Optional reflection','v12':'v12 outcome memory'}[mode]
+                                 'v11':'v11 · Optional reflection','v12':'v12 outcome memory','v13':'v13 reuse'}[mode]
                     rows = list(aggregate(groups[name], idx))
                     if not version and idx == 3:
                         limit = next(iter(metrics.values()))['token']['cutoff']
@@ -224,7 +224,7 @@ if __name__ == '__main__':
     selection.add_argument('--study', action='store_true', help='Compare v9 through v12 to v9b')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
-    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12'))
+    selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))
     args = parser.parse_args()
     if args.model and not (args.version or args.optional or args.study):
         parser.error('--model requires --version, --optional or --study')

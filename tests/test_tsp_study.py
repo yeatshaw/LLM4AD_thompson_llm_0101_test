@@ -267,7 +267,7 @@ def test_pending_feedback_is_not_a_reward():
     assert set(policy.pending.values()) == {0}
 
 
-@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending','optional','memory'])
+@pytest.mark.parametrize('mode', ['adaptive', 'uniform', 'base','pending','optional','memory','reuse'])
 def test_original_eoh_advice(tmp_path, mode, monkeypatch):
     from tsp_study import BudgetedEoH, Recorder
     from llm4ad.method.eoh_original.reflection_batch import BatchReflection
@@ -290,14 +290,14 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
                          num_samplers=10, num_evaluators=10)
     if mode!='base':
         method.reflection = BatchReflection(uniform=mode=='uniform',pending_aware=mode=='pending',
-                                            optional=mode=='optional', memory=mode=='memory')
+                                            optional=mode=='optional', memory=mode=='memory', reuse=mode=='reuse')
     method.run()
     rows = [json.loads(line) for line in (tmp_path/'attempts.jsonl').read_text().splitlines()]
     assert len(proposed)==len(rows)==43
     assert all(r['score'] is not None for r in rows)
     assert sum(r['tokens'] for r in rows)==9*(43+len(hints))
     branches = [r for r in rows if 'branch' in r]
-    if mode=='optional':
+    if mode in ('optional','reuse'):
         assert sum(r['reflection_tokens'] for r in branches)==9*len(hints)
         assert sum('Optional design insight' in p for p in proposed)==sum(r['recipe']!='skip' for r in branches)
         assert all(r['reflection_tokens']==0 for r in branches if r['recipe']=='skip')
@@ -415,3 +415,30 @@ def test_vector_bounds():
     for raw in ('[1,2]', '[1,2,0,0,0]', '[0,0,0,0,NaN]', '[true,0,0,0,0]'):
         with pytest.raises(ValueError):
             vector_body(raw)
+
+
+def test_reuse_has_bounded_lifetime_and_no_extra_call():
+    from llm4ad.method.eoh_original.reflection_batch import BatchReflection
+    from threading import Lock
+    from types import SimpleNamespace
+    pop = SimpleNamespace(_lock=Lock(), population=[SimpleNamespace(score=-9,body='a')])
+    policy = BatchReflection(reuse=True)
+    policy.router.select = lambda state, choices: (['reuse' if 'reuse' in choices else choices[0]],None)
+    first = policy.reserve(1,pop,300)
+    first.hint.set_result('idea')
+    for _ in range(9):
+        policy.observe(first,-8.,15)
+    assert policy.cached is None
+    policy.observe(first,-8.,15)
+    assert policy.cached == (1,'idea')
+    for arm in policy.arms:
+        policy.router.router.trials[arm] = 1
+    for i in (11,21):
+        b = policy.reserve(i,pop,300)
+        assert b.arm=='reuse' and b.origin==1
+        assert policy.advise(b,i,None,'task','prompt').startswith('Optional design insight: idea')
+        for _ in range(10):
+            policy.observe(b,-7.,12)
+    assert policy.reserve(31,pop,300).arm!='reuse'
+    policy.uses = 0
+    assert policy.reserve(161,pop,300).arm!='reuse'

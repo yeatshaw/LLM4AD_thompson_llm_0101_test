@@ -138,6 +138,8 @@ class BudgetedEoH(EoH):
                                    hint_used=bool(branch.hint.result()))
                         if self.reflection.optional or self.reflection.memory:
                             row['reflection_tokens'] = advice_tokens
+                        if self.reflection.reuse:
+                            row['hint_origin'] = branch.origin or (branch.start if row['hint_used'] else None)
                     with (rec.root / 'attempts.jsonl').open('a', encoding='utf8') as f:
                         f.write(json.dumps(row) + '\n')
                     rec.progress.record(order, tokens, score=rec.local.score)
@@ -149,7 +151,7 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
-    parser.add_argument('--advice', choices=['adaptive','uniform','pending','optional','memory'])
+    parser.add_argument('--advice', choices=['adaptive','uniform','pending','optional','memory','reuse'])
     parser.add_argument('--counterfactual', action='store_true')
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
@@ -216,7 +218,7 @@ def main():
         from llm4ad.method.eoh_original.reflection_batch import BatchReflection
         method.reflection = BatchReflection(uniform=args.advice=='uniform',
                                             pending_aware=args.advice=='pending',
-                                            optional=args.advice=='optional', memory=args.advice=='memory')
+                                            optional=args.advice=='optional', memory=args.advice=='memory', reuse=args.advice=='reuse')
     if args.check:
         print('template', evaluation.evaluate(evaluation.template_program))
         return

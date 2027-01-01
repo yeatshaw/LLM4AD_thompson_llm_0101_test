@@ -33,11 +33,16 @@ class Branch:
     hint: Future = field(default_factory=Future)
     scores: list = field(default_factory=list)
     tokens: int = 0
+    origin: int = 0
 
 
 class BatchReflection:
     """Reserve and observe under the recorder lock. Perform network calls outside it."""
-    def __init__(self, uniform=False, pending_aware=False, optional=False, memory=False):
+    def __init__(self, uniform=False, pending_aware=False, optional=False, memory=False, reuse=False):
+        self.reuse = reuse
+        self.cached = None
+        self.uses = 0
+        optional = optional or reuse
         if memory and (optional or uniform or pending_aware):
             raise ValueError('Evidence memory uses the v9 adaptive selector')
         self.memory = memory
@@ -46,6 +51,8 @@ class BatchReflection:
             raise ValueError('Optional reflection is a separate study arm')
         self.optional = optional
         self.arms = list(FOCUS) + (['skip'] if optional else [])
+        if reuse:
+            self.arms.append('reuse')
         self.observed_tokens = self.observed_samples = 0
         if uniform and pending_aware:
             raise ValueError('Uniform control cannot use pending feedback')
@@ -75,18 +82,21 @@ class BatchReflection:
         state = [order/budget, self.stale/(self.stale+3), self.invalid,
                  len(elite)/10, math.tanh(10*(best-elite[-1].score)/scale)]
         candidates = list(self.arms)
+        if self.reuse and (not self.cached or self.uses >= 2 or order-self.cached[0] > 150):
+            candidates.remove('reuse')
         if self.pending is not None:
             # Balance outstanding work, never impute a reward for unfinished calls.
-            fewest = min(self.pending.values())
+            eligible = candidates
+            fewest = min(self.pending[a] for a in eligible)
             if self.optional:
                 # Avoid duplicated cold-start pulls. Once covered, permit
                 # exploitation without forcing round-robin assignment.
                 trials = self.router.router.trials
                 candidates = [a for a in candidates if not trials[a] and not self.pending[a]]
                 if not candidates:
-                    candidates = [a for a in self.arms if trials[a] and self.pending[a] <= fewest+1]
+                    candidates = [a for a in eligible if trials[a] and self.pending[a] <= fewest+1]
                 if not candidates:
-                    candidates = [a for a in self.arms if self.pending[a] == fewest]
+                    candidates = [a for a in eligible if self.pending[a] == fewest]
             else:
                 candidates = [a for a in candidates if self.pending[a] == fewest]
         arm = random.choice(candidates) if self.uniform else self.router.select(state, candidates)[0][0]
@@ -108,12 +118,16 @@ class BatchReflection:
             self.pending[arm] += 1
         if arm == 'skip':
             self.active.hint.set_result('')
+        if arm == 'reuse':
+            self.active.origin, hint = self.cached
+            self.active.hint.set_result(hint)
+            self.uses += 1
         return self.active
 
     def advise(self, branch, order, llm, task, prompt):
         if branch.arm == 'skip':
             return prompt
-        if order == branch.start:
+        if order == branch.start and branch.arm != 'reuse':
             hint = ''
             try:
                 limit = 18 if self.optional else (26 if self.memory else 45)
@@ -143,6 +157,10 @@ class BatchReflection:
         valid = [s for s in branch.scores if s is not None and math.isfinite(s)]
         self.invalid = 1-len(valid)/branch.size
         gain = max(valid, default=branch.best)-branch.best
+        if (self.reuse and branch.arm in FOCUS and gain > 0 and branch.hint.result()
+                and (not self.cached or branch.start > self.cached[0])):
+            self.cached = (branch.start, branch.hint.result())
+            self.uses = 0
         if self.memory and branch.hint.done() and branch.hint.result():
             kind = 'improved' if gain>0 else 'stalled'
             if branch.start > self.lessons.get(kind,(-1,''))[0]:
