@@ -21,6 +21,21 @@ def replica_targets(label, rollout, local_retry=False):
     return [root/(label if r == 1 else f'{label}_r{r}') for r in runs]
 
 
+def monitoring_window(history):
+    """A damaged line breaks the continuity needed for admission."""
+    events = []
+    for line in history.read_bytes().splitlines():
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict) or not {'start','time','memory','label'} <= event.keys():
+                raise ValueError
+        except (UnicodeError, ValueError):
+            events.clear()
+        else:
+            events.append(event)
+    return events
+
+
 def admit(events, label, parallel_versions=False):
     start = None
     last = None
@@ -95,7 +110,7 @@ def main():
                     except OSError:
                         pass
                     else:
-                        events = [json.loads(line) for line in history.read_text().splitlines() if line]
+                        events = monitoring_window(history)
                         if admit(events, label, parallel_versions):
                             targets = replica_targets(label, rollout, local_retry)
                             if any(target.exists() for target in targets):

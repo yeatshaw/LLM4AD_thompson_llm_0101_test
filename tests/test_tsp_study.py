@@ -417,6 +417,21 @@ def test_vector_bounds():
             vector_body(raw)
 
 
+def test_damaged_monitor_history_breaks_continuity(tmp_path):
+    from study_replicas import monitoring_window, admit
+    path = tmp_path/'memory.jsonl'
+    def row(t):
+        return json.dumps(dict(time=t, label='other', start=False, memory=30))+'\n'
+    path.write_text(row(0)+'84}\n'+''.join(row(t) for t in range(20,1201,20)))
+    assert not admit(monitoring_window(path),'ds_v9', True)
+    with path.open('a') as f:
+        f.write(row(1220))
+    assert admit(monitoring_window(path),'ds_v9',True)
+    with path.open('a') as f:
+        f.write('{')
+    assert not admit(monitoring_window(path),'ds_v9',True)
+
+
 def test_reuse_has_bounded_lifetime_and_no_extra_call():
     from llm4ad.method.eoh_original.reflection_batch import BatchReflection
     from threading import Lock
