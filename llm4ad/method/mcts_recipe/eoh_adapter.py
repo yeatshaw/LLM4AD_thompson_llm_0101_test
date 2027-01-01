@@ -241,7 +241,9 @@ class EoHRecipeExpander:
             prepared = True
         except Exception as exc:
             if recipe.values.get("vector_policy"):
-                print('Vector rejection',sample_order,type(exc).__name__,flush=True)
+                reason = str(exc) if str(exc) in (
+                    'missing vector', 'expected five finite weights in [-1,1]') else type(exc).__name__
+                print('Vector rejection', sample_order, reason, flush=True)
             if self.debug_mode:
                 print(f"DEBUG: candidate generation failed: {exc}")
             return None
@@ -331,7 +333,7 @@ class EoHRecipeExpander:
         return evaluated
 
     def _collect_until_target(self, prepare_one, target_size,
-                              on_evaluated=None):
+                              on_evaluated=None, attempt_limit=None):
         """Run concurrent sample/evaluate pipelines until enough are feasible.
 
         Once the shared feasible count reaches ``target_size``, no worker
@@ -344,12 +346,19 @@ class EoHRecipeExpander:
             return []
         evaluated = []
         result_lock = threading.RLock()
+        started = 0
 
         def worker():
+            nonlocal started
             while True:
                 with result_lock:
                     if len(evaluated) >= target_size:
                         return
+                    # Reserve branch capacity before releasing the lock to avoid
+                    # overshooting with concurrent requests. Drain in-flight work.
+                    if attempt_limit is not None and started >= attempt_limit:
+                        return
+                    started += 1
                 try:
                     candidate = prepare_one()
                 except SampleBudgetExhausted:
@@ -510,7 +519,8 @@ Import numpy as np inside the function. destination_node is the final depot."""
 
         try:
             evaluated = self._collect_until_target(
-                prepare_one, target_size, on_evaluated=on_evaluated)
+                prepare_one, target_size, on_evaluated=on_evaluated,
+                attempt_limit=recipe.values.get("branch_limit"))
         finally:
             with token_usage_lock:
                 self.last_node_token_usage = self._merge_token_usage(

@@ -16,7 +16,8 @@ from llm4ad.tools.profiler.sample_convergence import SampleConvergence, reported
 MODELS = {"deepseek": "deepseek-v4-flash-ga-260731", "gpt": "gpt-4o-mini"}
 
 
-def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False):
+def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False):
+    vector = vector or capped
     rollout = rollout or vector
     from example.tasks.tsp_construct.mcts_recipe_config import MCTS_RECIPE_CONFIG
     config = copy.deepcopy(MCTS_RECIPE_CONFIG)
@@ -48,6 +49,8 @@ def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollo
                 recipe["rollout"] = True
                 if vector:
                     recipe["vector_policy"] = True
+                    if capped:
+                        recipe["branch_limit"] = 2 * config["mcts"]["node_batch_size"]
             if residual:
                 recipe["residual"] = True
     return config
@@ -110,11 +113,13 @@ def main():
     parser.add_argument('--residual', action='store_true')
     parser.add_argument('--rollout', action='store_true')
     parser.add_argument('--vector', action='store_true')
+    parser.add_argument('--capped', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
-    if (args.counterfactual or args.residual or args.rollout or args.vector) and not args.rt:
+    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped)
+    if any(variants) and not args.rt:
         parser.error("RT variants require --rt")
-    if sum((args.counterfactual,args.residual,args.rollout,args.vector)) > 1:
+    if sum(variants) > 1:
         parser.error("Choose one RT variant")
     with open(args.data, 'rb') as f:
         rows = pickle.load(f)
@@ -141,7 +146,9 @@ def main():
             root = Path('rollout') / root
         if args.vector:
             root = Path('vector') / root
-        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector)
+        if args.capped:
+            root = Path('capped') / root
+        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped)
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return
