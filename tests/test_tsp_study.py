@@ -417,6 +417,21 @@ def test_vector_bounds():
             vector_body(raw)
 
 
+def test_reuse_metrics_require_shared_cutoff():
+    from study_compare import reuse_metrics
+    groups = {m+'_'+v: [[(i,0,-10.,i*2) for i in range(1,1001)] for _ in range(3)]
+              for m in ('ds','gpt') for v in ('v9b','v11','v13')}
+    groups['gpt_v11'][1] = [(i,0,-10.,i) for i in range(1,1001)]
+    groups['ds_v13'][1][-1] = (1000,0,-7.,2000)
+    metrics = reuse_metrics(groups)
+    assert len(metrics)==6 and all(v['token']['cutoff']==1000 for v in metrics.values())
+    assert metrics['ds_v13_vs_v9b']['token']['gain_pct']==0
+    assert metrics['ds_v13_vs_v9b']['sample']['gain_pct']==10
+    groups['ds_v13'][1].pop()
+    with pytest.raises(ValueError):
+        reuse_metrics(groups)
+
+
 def test_damaged_monitor_history_breaks_continuity(tmp_path):
     from study_replicas import monitoring_window, admit
     path = tmp_path/'memory.jsonl'

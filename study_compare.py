@@ -133,7 +133,18 @@ def optional_metrics(groups, models):
                                              token_limit=limit) for m in models}
 
 
-def final_charts(root, version=None, pending=False, model=None, optional=False, study=False):
+def reuse_metrics(groups):
+    models = ('ds','gpt')
+    expected = {m+'_'+v for m in models for v in ('v9b','v11','v13')}
+    if set(groups) != expected or any(len(batch)!=3 or any(len(t)!=1000 for t in batch)
+                                      for batch in groups.values()):
+        raise ValueError('Require all 18 completed baseline, optional and reuse trials')
+    limit = min(t[-1][3] for batch in groups.values() for t in batch)
+    return {f'{m}_{b}_vs_{a}': matched_metrics(groups[m+'_'+a],groups[m+'_'+b],token_limit=limit)
+            for m in models for a,b in [('v9b','v11'),('v9b','v13'),('v11','v13')]}
+
+
+def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False):
     if model and not (version or optional or study):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
@@ -150,6 +161,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     if study:
         modes = ('v9b','v9u','v9','v10','v11','v12')
         prefix = 'study_'
+    if reuse:
+        modes = ('v9b','v11','v13')
+        prefix = 'reuse_'
     if model:
         prefix = model+'_'+prefix
     for short in models:
@@ -162,7 +176,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                 raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
-        if study:
+        if reuse:
+            metrics = reuse_metrics(groups)
+        elif study:
             limit = min(t[-1][3] for batch in groups.values() for t in batch)
             metrics = {m+'_'+v+'_vs_v9b': matched_metrics(groups[m+'_v9b'], groups[m+'_'+v], token_limit=limit)
                        for m in models for v in modes[1:]}
@@ -171,14 +187,16 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
         (root/(prefix+'metrics.json')).write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
         axis, xlabel = AXES[idx]
-        fig, panels = plt.subplots(1,len(models),figsize=(8 if model else 14,6),
-                                     layout='constrained',sharey=True,squeeze=False)
-        panels = panels[0]
+        fig, (overview, detail) = plt.subplots(2,len(models),figsize=(8 if model else 14,8),
+                                      layout='constrained',sharey='row',squeeze=False,
+                                      gridspec_kw={'height_ratios':[1,1.8]})
+        panels = overview
         with (root/f'{prefix}three_run_{axis}.csv').open('w',newline='',encoding='utf8') as f:
             out = csv.writer(f)
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
-            for ax,short in zip(panels,models):
+            for ax,zoom,short in zip(panels,detail,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
+                zoom_data = []
                 for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory','v13 reuse'),
                                             ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc','#00847b')):
                     name = short+'_'+mode
@@ -202,14 +220,27 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                     hi = [m+math.sqrt(v) for m,v in zip(y,var)]
                     ax.fill_between(x,lo,hi,step='post',alpha=.14,color=color)
                     ax.step(x,y,where='post',label=label,color=color,lw=1.8)
+                    zoom_data.append((x,y,lo,hi,color,label))
+                # Carry forward the score available at the start of the zoom.
+                left = max(max(x[0] for x,*_ in zoom_data),min(x[-1] for x,*_ in zoom_data)*.4)
+                for x,y,lo,hi,color,label in zoom_data:
+                    i = max(0,bisect_right(x,left)-1)
+                    zx = [left,*x[i+1:]]
+                    zoom.fill_between(zx,lo[i:],hi[i:],step='post',alpha=.13,color=color)
+                    zoom.step(zx,y[i:],where='post',color=color,lw=1.9,label=label)
+                zoom.set_title('Final 60% of budget',loc='left',fontsize=10)
+                zoom.set_xlim(left=left)
+                zoom.set_xlabel(xlabel,fontsize=9)
+                zoom.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
+                zoom.tick_params(axis='x',labelsize=8)
+                zoom.grid(alpha=.22)
                 ax.set_title(title,loc='left',weight='bold')
-                ax.set_xlabel(xlabel,fontsize=9)
                 ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
                 ax.tick_params(axis='x',labelsize=8)
                 ax.set_xlim(left=0)
                 ax.grid(alpha=.18)
-                ax.legend(loc='best',frameon=False)
-        panels[0].set_ylabel('Best negative mean tour length (higher is better)')
+                ax.legend(loc='lower right',frameon=False,fontsize=8,ncol=2 if len(zoom_data)>3 else 1)
+        fig.supylabel('Best negative mean tour length (higher is better)',fontsize=11)
         fig.suptitle('TSP100   /   Mean of 3 independent runs ± 1 sample SD')
         fig.savefig(root/f'{prefix}three_run_{axis}.png',dpi=180)
         plt.close(fig)
@@ -222,13 +253,14 @@ if __name__ == '__main__':
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--pending', action='store_true')
     selection.add_argument('--study', action='store_true', help='Compare v9 through v12 to v9b')
+    selection.add_argument('--reuse', action='store_true', help='Compare v9b, v11 and v13 on both models')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))
     args = parser.parse_args()
     if args.model and not (args.version or args.optional or args.study):
         parser.error('--model requires --version, --optional or --study')
-    if args.final or args.version or args.pending or args.optional or args.study:
-        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study)
+    if args.final or args.version or args.pending or args.optional or args.study or args.reuse:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse)
     else:
         compare(args.root)
