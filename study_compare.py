@@ -86,7 +86,7 @@ def aggregate(trials, idx):
             yield x, statistics.mean(scores), statistics.variance(scores), *scores
 
 
-def matched_metrics(base, variant):
+def matched_metrics(base, variant, *, token_limit=None):
     """One token cutoff shared by all six runs of a model/variant pair."""
     trials = base + variant
     if len(base) != 3 or len(variant) != 3 or any(len(t) != 1000 for t in trials):
@@ -94,6 +94,8 @@ def matched_metrics(base, variant):
     result = {}
     for idx, axis in [(0,'sample'),(3,'token')]:
         cutoff = min(t[-1][idx] for t in trials)
+        if idx == 3 and token_limit is not None:
+            cutoff = min(cutoff, token_limit)
         scores = [next((p[2] for p in reversed(t) if p[idx] <= cutoff),None) for t in trials]
         if None in scores:
             raise ValueError('No overlapping valid scores at cutoff')
@@ -105,30 +107,37 @@ def matched_metrics(base, variant):
     return result
 
 
+MAIN = ('v9b','v9u','v9')
+
+
+def reflection_metrics(groups):
+    expected = {model+'_'+mode for model in ('ds','gpt') for mode in MAIN}
+    if set(groups) != expected:
+        raise ValueError('Require only matched full-function EoH groups')
+    limit = min(t[-1][3] for batch in groups.values() for t in batch)
+    return {m+'_'+v+'_vs_'+b: matched_metrics(groups[m+'_'+b],groups[m+'_'+v],token_limit=limit)
+            for m in ('ds','gpt') for v,b in [('v9','v9b'),('v9u','v9b'),('v9','v9u')]}
+
+
 def final_charts(root, version=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.ticker import StrMethodFormatter
     groups = {}
-    prefix = version+'_' if version else ''
+    prefix = version+'_' if version else 'reflection_'
     for short in ('ds','gpt'):
-        for mode in ('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b'):
-            if version and mode != version:
-                continue
+        for mode in ((version,) if version else MAIN):
             name = short+'_'+mode
             trials = [history(root/(name+suffix+'.jsonl')) for suffix in ('','_r2','_r3')]
             if any(r['prefix'] != 1000 or r['best'] is None for _,r in trials):
                 raise ValueError('Incomplete triplet: '+name)
+            if not version and any(r['zero_usage'] for _,r in trials):
+                raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
-        metrics = {short+'_'+mode: matched_metrics(groups[short+'_base'],groups[short+'_'+mode])
-                   for short in ('ds','gpt') for mode in ('rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b')}
-        for short in ('ds','gpt'):
-            metrics[short+'_v9_vs_drained'] = matched_metrics(groups[short+'_v9b'],groups[short+'_v9'])
-            metrics[short+'_v9_vs_uniform'] = matched_metrics(groups[short+'_v9u'],groups[short+'_v9'])
-            metrics[short+'_v8_vs_plain'] = matched_metrics(groups[short+'_v8plain'],groups[short+'_v8'])
-        (root/'matched_metrics.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
+        metrics = reflection_metrics(groups)
+        (root/'reflection_metrics.json').write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
         axis, xlabel = AXES[idx]
         fig, panels = plt.subplots(1,2,figsize=(14,6),layout='constrained',sharey=True)
@@ -141,7 +150,15 @@ def final_charts(root, version=None):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
+                    if not version:
+                        label = {'v9b':'EoH', 'v9u':'EoH + uniform reflection',
+                                 'v9':'EoH + adaptive reflection'}[mode]
                     rows = list(aggregate(groups[name], idx))
+                    if not version and idx == 3:
+                        limit = metrics['ds_v9_vs_v9b']['token']['cutoff']
+                        rows = [r for r in rows if r[0] <= limit]
+                        if rows and rows[-1][0] < limit:
+                            rows.append((limit,*rows[-1][1:]))
                     if not rows:
                         raise ValueError('No common score range: '+name)
                     out.writerows((name,*row) for row in rows)

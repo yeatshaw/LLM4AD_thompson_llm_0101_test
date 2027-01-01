@@ -253,6 +253,21 @@ def test_original_eoh_advice(tmp_path, mode, monkeypatch):
         assert sum(method.reflection.router.router.trials.values())==(len(hints) if mode=='adaptive' else 0)
 
 
+def test_main_comparison_only_full_functions():
+    from study_compare import MAIN, reflection_metrics
+    assert set(MAIN) == {'v9','v9u','v9b'}
+    def trial(cost):
+        return [(i,(i-1)*cost,-10+i/1000,i*cost) for i in range(1,1001)]
+    groups = {m+'_'+v:[trial(2)]*3 for m in ('ds','gpt') for v in MAIN}
+    groups['gpt_v9u'] = [trial(1),trial(2),trial(2)]
+    metrics = reflection_metrics(groups)
+    assert len(metrics)==6
+    assert all(r['token']['cutoff']==1000 for r in metrics.values())
+    assert metrics['ds_v9_vs_v9b']['token']['variant']==-9.5
+    with pytest.raises(ValueError):
+        reflection_metrics(dict(groups, ds_v8=[trial(1)]*3))
+
+
 def test_vector_bounds():
     from llm4ad.method.mcts_recipe.rollout import vector_body, expression
     assert expression(vector_body('[0,0,0,1,-1]')) == '[0, 0, 0, 1, -1]'
