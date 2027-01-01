@@ -37,7 +37,12 @@ def main():
     data = Path('tsp_instances_train_100.pkl').resolve(strict=True)
     script = Path(__file__).with_name('tsp_study.py').resolve(strict=True)
     os.environ['TSP_DEFER_PLOTS'] = '1'
-    pending = list(FLAGS)
+    rollout = sys.argv[2:] == ['--rollout']
+    if sys.argv[2:] and not rollout:
+        raise ValueError('unknown condition')
+    pending = ['v4'] if rollout else list(FLAGS)
+    if rollout:
+        FLAGS['v4'] = ['--rt', '--rollout']
     jobs = {}
     failures = []
     def check(label, start=False):
@@ -52,7 +57,7 @@ def main():
     try:
         while pending or jobs:
             tick = time.monotonic()
-            check(short+'_replicas')
+            check(short+('_rollout' if rollout else '_replicas'))
             for label, job in list(jobs.items()):
                 if job.poll() is not None:
                     if job.returncode:
@@ -71,9 +76,9 @@ def main():
                     else:
                         events = [json.loads(line) for line in history.read_text().splitlines() if line]
                         if admit(events, label):
-                            check(label+'_pair', True)
-                            for run in (2,3):
-                                name = f'{label}_r{run}'
+                            check(label+('_triple' if rollout else '_pair'), True)
+                            for run in ((1,2,3) if rollout else (2,3)):
+                                name = label if run == 1 else f'{label}_r{run}'
                                 cwd = Path('replicas')/name
                                 cwd.mkdir(parents=True, exist_ok=False)
                                 with (cwd/'train.out').open('xb') as out:

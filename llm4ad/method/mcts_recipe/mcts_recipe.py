@@ -427,6 +427,7 @@ class MCTSRecipe:
 
         def expand_recipe(child_id, recipe_id, recipe):
             with self._tree_lock:
+                prior_record = self._best_score
                 if self.sample_budget_exhausted():
                     self._log_sample_limit_once_locked()
                     return
@@ -503,7 +504,10 @@ class MCTSRecipe:
                     if self.recipe_adapter.cost_aware:
                         from ...tools.profiler.sample_convergence import reported_tokens
                         reward = self.recipe_adapter.credit(
-                            reward, node.best_score, reported_tokens(node_token_usage), bool(offspring))
+                            reward, node.best_score, reported_tokens(node_token_usage), bool(offspring),
+                            record=prior_record, child_best=child_best, attempted=attempted_samples,
+                            unique_scores=len({round(float(f.score),7) for f in offspring
+                                               if f.score is not None}) if self.recipe_adapter.frontier_credit else 0)
                         print(f"Branch credit {recipe_id} {reward:.5f}", flush=True)
                     self.recipe_adapter.update(
                         recipe_id, adaptive_state, reward)

@@ -34,9 +34,9 @@ def test_tied_route():
     assert policy.select(state, ['preserve'])[0] == ['preserve']
 
 
-@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3'])
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4'])
 def test_shared_reflection(tmp_path, variant):
-    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3')
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4')
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)
@@ -50,6 +50,9 @@ def test_shared_reflection(tmp_path, variant):
             hints.append(prompt)
             return 'Prefer short edges'
         i = next(sequence)
+        if 'Return exactly this format, keeping braces' in str(prompt):
+            return ('thought: {isolation}\n```python\ndef select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):\n'
+                    f'    return -0.0{i} * near\n```')
         return ('thought: {choose city}\n```python\ndef select_next_node(current_node, destination_node, unvisited_nodes, distance_matrix):\n'
                 f'    return unvisited_nodes[{i} % len(unvisited_nodes)]\n```')
     llm.draw_sample = draw
@@ -60,6 +63,15 @@ def test_shared_reflection(tmp_path, variant):
     assert 0 < len(hints) < 9
     assert last['last_sample_order'] == 12
     assert last['total_reported_tokens'] == (12 + len(hints))*9
+    if variant == 'v4':
+        assert any('shortlist' in f.read_text() for f in tmp_path.rglob('sample_*.json'))
+
+
+def test_frontier_credit():
+    policy = RecipeSelectionAdapter(['repair'], dict(strategy='token_thompson',enabled=True,frontier_credit=True))
+    def credit(child, unique):
+        return policy.credit(.01,-9,8000,True,record=-8.6,child_best=child,attempted=10,unique_scores=unique)
+    assert credit(-8.55,1) > credit(-8.7,10) > credit(-8.7,1)
 
 
 def test_inclusive_cost_by_order(tmp_path):
@@ -91,3 +103,24 @@ def test_separate_replica_paths(tmp_path,monkeypatch):
         monkeypatch.chdir(path)
         cfg = rt_config('mock',Path('unused'),Path('logs'),residual=True)
         assert common_options('unused', cfg)['store_dir'] == path/'logs'
+
+
+def test_equal_budgets_include_current_attempt():
+    from study_compare import matched_metrics
+    a = [(i,0,-10,i) for i in range(1,1001)]
+    b = [(i,0,-9 if i<=500 else -8,2*i) for i in range(1,1001)]
+    metrics = matched_metrics([a]*3,[b]*3)
+    assert metrics['token']['cutoff'] == 1000
+    assert metrics['token']['gain_pct'] == 10
+    assert metrics['sample']['gain_pct'] == 20
+
+
+def test_rollout_control_equivalence():
+    import numpy as np
+    from rollout_control import select_next_node
+    from llm4ad.method.mcts_recipe.rollout import policy, compile_body
+    ev = TSPEvaluation(n_instance=4, problem_size=15)
+    assert ev.evaluate(select_next_node) == ev.evaluate(policy)
+    for invalid in ['return open("abc")','return np.load("file")','return np.ones(19)','return d ** 100']:
+        with pytest.raises(ValueError):
+            compile_body(invalid)

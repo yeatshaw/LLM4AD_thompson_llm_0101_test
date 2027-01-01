@@ -31,6 +31,17 @@ and an explicit NumPy next-city scaffold. The model generates a signed
 distance correction. The scaffold adds TSP-specific prior knowledge,
 so gains cannot be attributed solely to the reflection policy.
 
+With `--rt --rollout` (v4), the model edits a vector expression that
+changes how a simulated greedy continuation ranks unvisited cities.
+At each step four nearby first moves compete on actual completed tour cost.
+This applies the idea of [rollout for combinatorial optimization](https://www.mit.edu/~jnt/Papers/J066-97-rollout.pdf).
+Run `python rollout_control.py TRAIN_PICKLE` for the zero-bias control.
+The v4 router replaces the raw gain term with 65% normalized improvement
+over the pre-branch global record plus 25% normalized parent gain, minus
+10% times the fraction of attempts without a distinct feasible score.
+Scores rounded to seven decimals approximate diversity. This variant
+spends additional evaluation CPU and changes the search space.
+
 ## Reproduction
 
 Use Python 3.12, NumPy, matplotlib and pytest. Supply a trusted pickle
@@ -49,10 +60,12 @@ Run generated code in an isolated environment without sensitive files.
 * Copy each run's attempts.jsonl into a comparison directory as
   ds_base.jsonl, ds_rt.jsonl, gpt_base.jsonl and gpt_rt.jsonl.
   Include ds_v2.jsonl and gpt_v2.jsonl for the counterfactual variant
-  and ds_v3.jsonl and gpt_v3.jsonl for the residual variant.
+  and ds_v3.jsonl and gpt_v3.jsonl for the residual variant. Use ds_v4.jsonl
+  and gpt_v4.jsonl for rollout.
   For runs 2 and 3 append _r2 and _r3 before .jsonl respectively.
   Run `python study_compare.py DIRECTORY` for a progress summary only.
-  Use `python study_compare.py DIRECTORY --final` after all 24 runs complete.
+  Use `python study_compare.py DIRECTORY --final` after all 30 runs complete.
+  For a single finished variant across both models use `--version v3`.
   The plots show the three-run mean with one sample standard deviation
   on either side. CSVs retain the three observations and sample variance.
   Set TSP_DEFER_PLOTS=1 to skip end-of-run plots during training.

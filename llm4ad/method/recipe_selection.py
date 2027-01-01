@@ -157,6 +157,7 @@ class RecipeSelectionAdapter:
         self.strategy = self.config.get("strategy", "linear_thompson_sampling")
         self.cost_aware = self.strategy == "token_thompson"
         self.tie_aware = bool(self.config.get("tie_aware", False))
+        self.frontier_credit = bool(self.config.get("frontier_credit", False))
         if self.cost_aware and not self.enabled:
             raise ValueError("token_thompson requires adaptive selection")
         if self.strategy not in ("linear_thompson_sampling", "uniform", "fixed_branching", "token_thompson"):
@@ -207,7 +208,8 @@ class RecipeSelectionAdapter:
                     np.tanh(10*std/scale).item()]
         return [float(depth), float(stagnation), best, mean, std]
 
-    def credit(self, reward, parent_best, tokens, feasible):
+    def credit(self, reward, parent_best, tokens, feasible, *, record=None,
+               child_best=None, attempted=0, unique_scores=0):
         """Soft cost discount avoids singular gains on low-token branches."""
         if not self.cost_aware:
             return reward
@@ -215,6 +217,11 @@ class RecipeSelectionAdapter:
         if not feasible:
             return -1.0
         gain = np.tanh(reward / max(0.002 * abs(parent_best), 1e-9))
+        if self.frontier_credit and record is not None and np.isfinite(record):
+            # Compare against the best score before the branch, not the new record.
+            advance = np.tanh(max(0,child_best-record)/max(.002*abs(record),1e-9))
+            yield_fraction = min(1,unique_scores/max(1,attempted))
+            gain = .65*advance + .25*gain - .10*(1-yield_fraction)
         return float(gain / max(1, cost)**0.5 - 0.1 * cost/(1+cost))
 
     def reward(self, parent_scores, child_scores):
@@ -250,6 +257,7 @@ class RecipeSelectionAdapter:
             "enabled": self.enabled,
             "strategy": self.strategy,
             "tie_aware": self.tie_aware,
+            "frontier_credit": self.frontier_credit,
             "allow_repeated_recipes": self.allow_repeated_recipes,
             "recipes_per_expansion": self.recipe_count,
             "prior_precision": (self.router.prior_precision if self.router else None),

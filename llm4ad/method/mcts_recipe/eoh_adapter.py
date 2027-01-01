@@ -205,7 +205,10 @@ class EoHRecipeExpander:
                     suggestion = self._batch_hint
                 else:
                     suggestion = self._reflect(refs, population, recipe)
-            if recipe.values.get("residual"):
+            if recipe.values.get("rollout"):
+                from .rollout import prompt as rollout_prompt
+                prompt = rollout_prompt(refs, suggestion, operator)
+            elif recipe.values.get("residual"):
                 prompt = self._residual_prompt(refs, suggestion, sample_order, operator)
             elif recipe.values.get("counterfactual"):
                 prompt = self._contrast_prompt(refs, suggestion, sample_order, operator)
@@ -215,6 +218,9 @@ class EoHRecipeExpander:
                 thought, function = self.sampler.get_thought_and_function(prompt)
             if thought is None or function is None:
                 return None
+            if recipe.values.get("rollout"):
+                from .rollout import compile_body
+                function.body = compile_body(function.body)
             program = TextFunctionProgramConverter.function_to_program(
                 function, self.template_program)
             if program is None:
@@ -435,6 +441,12 @@ Import numpy as np inside the function. destination_node is the final depot."""
             ranked = sorted(population.individuals, key=lambda f: f.score, reverse=True)
             evidence = '\n'.join(f"Score {f.score:.6g}: {str(f.body)[:1100]}"
                                  for f in (ranked[0], ranked[-1]))
+            if recipe.values.get("rollout"):
+                from .rollout import expression
+                evidence = '\n'.join(f'{f.score:.6f}: {expression(f.body)}' for f in (ranked[0],ranked[-1]))
+                focus += (" Reflect on a greedy rollout bias added to each future edge cost. "
+                          "Negative visits earlier. Features: depot distance, mean remaining distance, "
+                          "nearest neighbor distance, progress. Constant shifts do nothing.")
             if recipe.values.get("counterfactual"):
                 tied = sum(math.isclose(f.score, ranked[0].score, rel_tol=1e-7)
                            for f in ranked)
