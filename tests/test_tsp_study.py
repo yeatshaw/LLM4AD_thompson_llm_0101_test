@@ -332,6 +332,22 @@ def test_main_comparison_only_full_functions():
     assert pending['gpt_v10_vs_v9b']['sample']['cutoff']==1000
 
 
+def test_single_model_plot_guards(tmp_path):
+    from study_compare import final_charts
+    with pytest.raises(ValueError, match='both models'):
+        final_charts(tmp_path, pending=True, model='gpt')
+    lines = [json.dumps(dict(sample_order=i,score=-9,tokens=9))+'\n' for i in range(1,1001)]
+    for suffix in ('','_r2','_r3'):
+        path = tmp_path/('gpt_v10'+suffix+'.jsonl')
+        path.write_text(''.join(lines if suffix!='_r3' else lines[:-1]))
+    with pytest.raises(ValueError, match='Incomplete triplet'):
+        final_charts(tmp_path, version='v10', model='gpt')
+    path.write_text(''.join(lines).replace('"tokens": 9','"tokens": 0',1))
+    with pytest.raises(ValueError, match='missing token'):
+        final_charts(tmp_path, version='v10', model='gpt')
+    assert not list(tmp_path.glob('*.png'))
+
+
 def test_vector_bounds():
     from llm4ad.method.mcts_recipe.rollout import vector_body, expression
     assert expression(vector_body('[0,0,0,1,-1]')) == '[0, 0, 0, 1, -1]'

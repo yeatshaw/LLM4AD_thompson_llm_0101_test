@@ -123,7 +123,10 @@ def reflection_metrics(groups, pending=False):
             for m in ('ds','gpt') for v,b in pairs}
 
 
-def final_charts(root, version=None, pending=False):
+def final_charts(root, version=None, pending=False, model=None):
+    if model and not version:
+        raise ValueError('Matched comparisons require both models')
+    models = (model,) if model else ('ds','gpt')
     modes = MAIN + (("v10",) if pending else ())
     import matplotlib
     matplotlib.use('Agg')
@@ -131,13 +134,15 @@ def final_charts(root, version=None, pending=False):
     from matplotlib.ticker import StrMethodFormatter
     groups = {}
     prefix = version+'_' if version else ('pending_' if pending else 'reflection_')
-    for short in ('ds','gpt'):
+    if model:
+        prefix = model+'_'+prefix
+    for short in models:
         for mode in ((version,) if version else modes):
             name = short+'_'+mode
             trials = [history(root/(name+suffix+'.jsonl')) for suffix in ('','_r2','_r3')]
             if any(r['prefix'] != 1000 or r['best'] is None for _,r in trials):
                 raise ValueError('Incomplete triplet: '+name)
-            if not version and any(r['zero_usage'] for _,r in trials):
+            if any(r['zero_usage'] for _,r in trials):
                 raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
@@ -145,11 +150,14 @@ def final_charts(root, version=None, pending=False):
         (root/(prefix+'metrics.json')).write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
         axis, xlabel = AXES[idx]
-        fig, panels = plt.subplots(1,2,figsize=(14,6),layout='constrained',sharey=True)
+        fig, panels = plt.subplots(1,len(models),figsize=(8 if model else 14,6),
+                                     layout='constrained',sharey=True,squeeze=False)
+        panels = panels[0]
         with (root/f'{prefix}three_run_{axis}.csv').open('w',newline='',encoding='utf8') as f:
             out = csv.writer(f)
             out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
-            for ax,short,title in zip(panels,('ds','gpt'),('DeepSeek','GPT-4o-mini')):
+            for ax,short in zip(panels,models):
+                title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
                 for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware'),
                                             ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba')):
                     name = short+'_'+mode
@@ -188,12 +196,15 @@ def final_charts(root, version=None, pending=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root',type=Path)
+    parser.add_argument('--model', choices=('ds','gpt'), help='Single model for --version only')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--pending', action='store_true')
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10'))
     args = parser.parse_args()
+    if args.model and not args.version:
+        parser.error('--model requires --version')
     if args.final or args.version or args.pending:
-        final_charts(args.root,args.version,args.pending)
+        final_charts(args.root,args.version,args.pending,args.model)
     else:
         compare(args.root)
