@@ -291,6 +291,16 @@ def test_main_comparison_only_full_functions():
     assert metrics['ds_v9_vs_v9b']['token']['variant']==-9.5
     with pytest.raises(ValueError):
         reflection_metrics(dict(groups, ds_v8=[trial(1)]*3))
+    with pytest.raises(ValueError):
+        reflection_metrics(groups, pending=True)
+    extended = dict(groups, ds_v10=[trial(3)]*3, gpt_v10=[trial(3)]*3)
+    with pytest.raises(ValueError):
+        reflection_metrics(extended)
+    pending = reflection_metrics(extended, pending=True)
+    assert len(pending)==12
+    assert all(r['token']['cutoff']==1000 for r in pending.values())
+    assert pending['ds_v10_vs_v9']['token']['variant']==pytest.approx(-9.667)
+    assert pending['gpt_v10_vs_v9b']['sample']['cutoff']==1000
 
 
 def test_vector_bounds():
