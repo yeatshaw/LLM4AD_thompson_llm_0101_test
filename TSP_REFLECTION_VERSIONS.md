@@ -76,6 +76,12 @@ v9 和 v10 提示模型将建议控制在 45 词内。v11 改为 18 词，过长
 
 实现见 [反思策略与反馈](llm4ad/method/eoh_original/reflection_batch.py)、[策略选择器](llm4ad/method/recipe_selection.py)、[收敛图与预算对齐](study_compare.py) 和 [冻结程序测试](study_test.py)。
 
+### 数据来源与复核
+
+本地网关切换前的 v9 系列没有完整断点。调度器的 `--local-retry` 为中断的运行在 `local_replicas` 下从头训练，保留原 `replicas` 日志，不拼接两段采样。GPT v9b 的第二次运行已完成，仍取原记录。报告该组时需保留网关来源差异。
+
+在存放各次 JSONL 的汇总目录上运行 `python study_compare.py 目录 --optional --model gpt` 可单独比较 GPT 的 v10 与 v11。去掉 `--model gpt` 后两种模型共用 12 次运行的最小总 token 数。该对照用于判断 v11 相对 v10 的变化，不能单独证明相对无反思基线的提升。
+
 ## 对应代码版本
 
 下表列出引入关键改动的 Git 提交。同一提交可以包含多个开关，复现实验时还需选择上表对应的参数。首批代码的 token 统计和并发收尾方式与后续版本有差异，不能直接混合曲线。

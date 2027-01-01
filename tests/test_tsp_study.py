@@ -342,6 +342,31 @@ def test_main_comparison_only_full_functions():
     assert pending['gpt_v10_vs_v9b']['sample']['cutoff']==1000
 
 
+def test_recovery_targets():
+    from study_replicas import replica_targets
+    assert replica_targets('gpt_v9b',True,True)==[Path('local_replicas/gpt_v9b'),Path('local_replicas/gpt_v9b_r3')]
+    for label in ('ds_v9','ds_v9u','ds_v9b','gpt_v9','gpt_v9u'):
+        assert len(replica_targets(label,True,True))==3
+        assert not set(replica_targets(label,True,True)) & set(replica_targets(label,True))
+    with pytest.raises(ValueError):
+        replica_targets('gpt_v11',True,True)
+
+
+def test_optional_comparison():
+    from study_compare import optional_metrics
+    def group(cost):
+        return [[(i,(i-1)*cost,-10+i/1000,i*cost) for i in range(1,1001)]]*3
+    groups = {'gpt_v10':group(4),'gpt_v11':group(2)}
+    single = optional_metrics(groups,['gpt'])['gpt_v11_vs_v10']
+    assert single['token']['cutoff']==2000
+    assert single['token']['baseline']==-9.5
+    assert single['sample']['gain_pct']==0
+    with pytest.raises(ValueError):
+        optional_metrics(groups,['ds','gpt'])
+    both = optional_metrics(dict(groups,ds_v10=group(1),ds_v11=group(3)),['ds','gpt'])
+    assert all(r['token']['cutoff']==1000 for r in both.values())
+
+
 def test_single_model_plot_guards(tmp_path):
     from study_compare import final_charts
     with pytest.raises(ValueError, match='both models'):

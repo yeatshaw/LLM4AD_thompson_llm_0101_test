@@ -123,8 +123,18 @@ def reflection_metrics(groups, pending=False):
             for m in ('ds','gpt') for v,b in pairs}
 
 
-def final_charts(root, version=None, pending=False, model=None):
-    if model and not version:
+def optional_metrics(groups, models):
+    expected = {m+'_'+v for m in models for v in ('v10','v11')}
+    if set(groups) != expected or any(len(g)!=3 or any(len(t)!=1000 for t in g)
+                                      for g in groups.values()):
+        raise ValueError('Expected complete v10 and v11 triplets')
+    limit = min(t[-1][3] for batch in groups.values() for t in batch)
+    return {m+'_v11_vs_v10': matched_metrics(groups[m+'_v10'],groups[m+'_v11'],
+                                             token_limit=limit) for m in models}
+
+
+def final_charts(root, version=None, pending=False, model=None, optional=False):
+    if model and not (version or optional):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
     modes = MAIN + (("v10",) if pending else ())
@@ -134,6 +144,9 @@ def final_charts(root, version=None, pending=False, model=None):
     from matplotlib.ticker import StrMethodFormatter
     groups = {}
     prefix = version+'_' if version else ('pending_' if pending else 'reflection_')
+    if optional:
+        modes = ('v10','v11')
+        prefix = 'optional_'
     if model:
         prefix = model+'_'+prefix
     for short in models:
@@ -146,7 +159,7 @@ def final_charts(root, version=None, pending=False, model=None):
                 raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
-        metrics = reflection_metrics(groups, pending)
+        metrics = optional_metrics(groups,models) if optional else reflection_metrics(groups, pending)
         (root/(prefix+'metrics.json')).write_text(json.dumps(metrics,indent=2), encoding='utf8')
     for idx in (0,3):
         axis, xlabel = AXES[idx]
@@ -165,10 +178,11 @@ def final_charts(root, version=None, pending=False, model=None):
                         continue
                     if not version:
                         label = {'v9b':'EoH', 'v9u':'EoH + uniform reflection',
-                                 'v9':'EoH + adaptive reflection', 'v10':'EoH + pending-aware reflection'}[mode]
+                                 'v9':'EoH + adaptive reflection', 'v10':'v10 · Pending-aware reflection',
+                                 'v11':'v11 · Optional reflection'}[mode]
                     rows = list(aggregate(groups[name], idx))
                     if not version and idx == 3:
-                        limit = metrics['ds_v9_vs_v9b']['token']['cutoff']
+                        limit = next(iter(metrics.values()))['token']['cutoff']
                         rows = [r for r in rows if r[0] <= limit]
                         if rows and rows[-1][0] < limit:
                             rows.append((limit,*rows[-1][1:]))
@@ -196,15 +210,16 @@ def final_charts(root, version=None, pending=False, model=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root',type=Path)
-    parser.add_argument('--model', choices=('ds','gpt'), help='Single model for --version only')
+    parser.add_argument('--model', choices=('ds','gpt'), help='Single model for --version or --optional')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--pending', action='store_true')
+    selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11'))
     args = parser.parse_args()
-    if args.model and not args.version:
-        parser.error('--model requires --version')
-    if args.final or args.version or args.pending:
-        final_charts(args.root,args.version,args.pending,args.model)
+    if args.model and not (args.version or args.optional):
+        parser.error('--model requires --version or --optional')
+    if args.final or args.version or args.pending or args.optional:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional)
     else:
         compare(args.root)

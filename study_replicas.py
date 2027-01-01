@@ -11,6 +11,16 @@ from study_guard import memory
 FLAGS = {'v3': ['--rt','--residual'], 'base': [], 'rt': ['--rt'], 'v2': ['--rt','--counterfactual']}
 
 
+def replica_targets(label, rollout, local_retry=False):
+    if local_retry and label not in {m+'_'+v for m in ('gpt','ds') for v in ('v9b','v9u','v9')}:
+        raise ValueError('Local recovery applies to interrupted v9 runs only')
+    runs = (1,2,3) if rollout else (2,3)
+    if local_retry and label == 'gpt_v9b':
+        runs = (1,3)  # run 2 already has all 1000 samples
+    root = Path('local_replicas' if local_retry else 'replicas')
+    return [root/(label if r == 1 else f'{label}_r{r}') for r in runs]
+
+
 def admit(events, label, parallel_versions=False):
     start = None
     last = None
@@ -42,7 +52,8 @@ def main():
     script = Path(__file__).with_name('tsp_study.py').resolve(strict=True)
     os.environ['TSP_DEFER_PLOTS'] = '1'
     parallel_versions = '--parallel-versions' in sys.argv[2:]
-    options = [arg for arg in sys.argv[2:] if arg != '--parallel-versions']
+    local_retry = '--local-retry' in sys.argv[2:]
+    options = [arg for arg in sys.argv[2:] if arg not in ('--parallel-versions','--local-retry')]
     rollout = options in (['--rollout'],['--vector'],['--capped'],['--discounted'],['--insertion'],['--plain'],['--adaptive'],['--uniform'],['--drained'],['--pending'],['--optional'])
     pair = options[0] if len(options)==1 and options[0] in FLAGS else None
     if options and not rollout and not pair:
@@ -86,13 +97,12 @@ def main():
                     else:
                         events = [json.loads(line) for line in history.read_text().splitlines() if line]
                         if admit(events, label, parallel_versions):
-                            if any((Path('replicas')/name).exists() for name in
-                                   ([label] if rollout else [])+[label+'_r2', label+'_r3']):
+                            targets = replica_targets(label, rollout, local_retry)
+                            if any(target.exists() for target in targets):
                                 raise FileExistsError('Existing replicate directory: '+label)
-                            check(label+('_triple' if rollout else '_pair'), True)
-                            for run in ((1,2,3) if rollout else (2,3)):
-                                name = label if run == 1 else f'{label}_r{run}'
-                                cwd = Path('replicas')/name
+                            check(label+('_triple' if len(targets)==3 else '_pair'), True)
+                            for cwd in targets:
+                                name = cwd.name
                                 cwd.mkdir(parents=True, exist_ok=False)
                                 with (cwd/'train.out').open('xb') as out:
                                     proc = subprocess.Popen([sys.executable,'-Bu',str(script),model,
