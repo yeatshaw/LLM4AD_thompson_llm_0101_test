@@ -89,9 +89,9 @@ def test_tied_route():
     assert policy.select(state, ['preserve'])[0] == ['preserve']
 
 
-@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','tree','novel','flat','distinct'])
+@pytest.mark.parametrize('variant', ['v1', 'v2', 'v3', 'v4','v5','v6','v7','v8','v8plain','tree','novel','flat','distinct','novel-distinct'])
 def test_shared_reflection(tmp_path, variant):
-    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6', discounted=variant=='v7', insertion=variant=='v8', plain=variant=='v8plain', topology=variant if variant in ('tree','novel','flat','distinct') else None)
+    config = rt_config('mock', Path('unused'), tmp_path, counterfactual=variant=='v2', residual=variant=='v3', rollout=variant=='v4',vector=variant=='v5', capped=variant=='v6', discounted=variant=='v7', insertion=variant=='v8', plain=variant=='v8plain', topology=variant if variant in ('tree','novel','flat','distinct','novel-distinct') else None)
     config['mcts'].update(max_sample_count=12, num_samplers=2, num_evaluators=2,
                           pop_size=3, node_batch_size=3)
     evaluation = TSPEvaluation(n_instance=3, problem_size=12)

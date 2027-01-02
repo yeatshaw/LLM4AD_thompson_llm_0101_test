@@ -210,7 +210,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
         modes = ('v9b','v9','v10','v11','v12','v13')
         prefix = 'adaptive_'
     if trees:
-        modes = ('v9b','v14','v15','v16')
+        modes = ('v9b','v14','v15','v16','v17')
         prefix = 'trees_'
     if original:
         modes = ('base','v9b','v9','v13')
@@ -259,8 +259,8 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
             for ax,zoom,short in zip(panels,detail,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
                 zoom_data = []
-                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13','v14','v15','v16'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory','v13 reuse','v14','v15','v16'),
-                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc','#00847b','#176cba','#a74818','#00847b')):
+                for mode,label,color in zip(('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13','v14','v15','v16','v17'),('EoH','RT v1','RT v2','RT v3','RT v4 + rollout','RT v5 + vector','RT v6 + cap','RT v7 + discount','RT v8 insertion','v8 without hint','v9 adaptive','v9 uniform','EoH drained','v10 pending-aware','v11 optional reflection','v12 outcome memory','v13 reuse','v14','v15','v16','v17'),
+                                            ('#555c6d','#126a9c','#c45519','#00825e','#733ead','#a92c5a','#968103','#009cbc','#ba3528','#606730','#116235','#b544a5','#282828','#176cba','#a74818','#7043bc','#00847b','#176cba','#a74818','#00847b','#7846b0')):
                     name = short+'_'+mode
                     if name not in groups:
                         continue
@@ -269,7 +269,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                                  'v9':'v9 · Adaptive reflection', 'v10':'v10 · Pending-aware reflection',
                                  'v11':'v11 · Optional reflection','v12':'v12 outcome memory','v13':'v13 reuse',
                                  'v14':'v14 · Tree, record','v15':'v15 · Tree, novelty',
-                                 'v16':'v16 · Tree, distinct'}[mode]
+                                 'v16':'v16 · Tree, distinct','v17':'v17 · Distinct + novelty'}[mode]
                     rows = list(by_sample_cost(groups[name]) if full_cost else aggregate(groups[name], idx))
                     if not version and idx == 3:
                         limit = next(iter(metrics.values()))['token']['cutoff']
@@ -358,7 +358,7 @@ if __name__ == '__main__':
     selection.add_argument('--reuse', action='store_true', help='Compare v9b, v11 and v13 on both models')
     selection.add_argument('--adaptive', action='store_true', help='Compare all five adaptive variants to EoH on both models')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
-    selection.add_argument('--trees', action='store_true', help='Compare adaptive tree variants to v9b')
+    selection.add_argument('--trees', action='store_true', help='Compare four adaptive tree variants to v9b')
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--original',type=Path,help='Directory of original EoH trials for baseline sensitivity')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))

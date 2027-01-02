@@ -44,12 +44,12 @@ def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollo
     if topology:
         from llm4ad.method.eoh_original.reflection_batch import FOCUS
         from llm4ad.task.optimization.tsp_construct.template import task_description
-        if topology not in ("tree", "flat", "novel", "distinct") or any((counterfactual, residual, rollout)):
+        if topology not in ("tree", "flat", "novel", "distinct", "novel-distinct") or any((counterfactual, residual, rollout)):
             raise ValueError("Invalid topology or mixed study conditions")
-        config["adaptive"].update(discount=.95, allow_repeated_recipes=topology!="distinct",
+        config["adaptive"].update(discount=.95, allow_repeated_recipes=topology not in ("distinct", "novel-distinct"),
                                   tie_aware=True, frontier_credit=True,
                                   population_search="flat" if topology=="flat" else "tree",
-                                  novelty_credit=topology=="novel")
+                                  novelty_credit=topology in ("novel", "novel-distinct"))
         config["recipes"] = {
             name: dict(batch_focus=focus, reflection_task=task_description,
                        comparison=True, refineevo_experience=False)
@@ -166,7 +166,7 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
     topology = parser.add_mutually_exclusive_group()
-    for name in ('tree', 'flat', 'novel', 'distinct'):
+    for name in ('tree', 'flat', 'novel', 'distinct', 'novel-distinct'):
         topology.add_argument('--'+name, dest='topology', action='store_const', const=name)
     parser.add_argument('--advice', choices=['adaptive','uniform','pending','optional','memory','reuse'])
     parser.add_argument('--counterfactual', action='store_true')
