@@ -25,7 +25,7 @@ def experiment_client(model, key):
     return HttpsApi(host=host, key=key, model=model, timeout=600)
 
 
-def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False, insertion=False, plain=False):
+def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollout=False, vector=False, capped=False, discounted=False, insertion=False, plain=False, topology=None):
     insertion = insertion or plain
     discounted = discounted or insertion
     capped = capped or discounted
@@ -41,6 +41,20 @@ def rt_config(model, pairs, root, *, counterfactual=False, residual=False, rollo
     config["llm"].update(host="gateway", model=model, api_key_env=[], timeout=600)
     config["adaptive"].update(strategy="token_thompson", enabled=True,
                               recipes_per_expansion=1, posterior_scale=0.25)
+    if topology:
+        from llm4ad.method.eoh_original.reflection_batch import FOCUS
+        from llm4ad.task.optimization.tsp_construct.template import task_description
+        if topology not in ("tree", "flat", "novel", "distinct") or any((counterfactual, residual, rollout)):
+            raise ValueError("Invalid topology or mixed study conditions")
+        config["adaptive"].update(discount=.95, allow_repeated_recipes=topology!="distinct",
+                                  tie_aware=True, frontier_credit=True,
+                                  population_search="flat" if topology=="flat" else "tree",
+                                  novelty_credit=topology=="novel")
+        config["recipes"] = {
+            name: dict(batch_focus=focus, reflection_task=task_description,
+                       comparison=True, refineevo_experience=False)
+            for name, focus in FOCUS.items()}
+        return config
     if discounted:
         config["adaptive"].update(discount=0.95, allow_repeated_recipes=True)
     focuses = {
@@ -151,6 +165,9 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
+    topology = parser.add_mutually_exclusive_group()
+    for name in ('tree', 'flat', 'novel', 'distinct'):
+        topology.add_argument('--'+name, dest='topology', action='store_const', const=name)
     parser.add_argument('--advice', choices=['adaptive','uniform','pending','optional','memory','reuse'])
     parser.add_argument('--counterfactual', action='store_true')
     parser.add_argument('--residual', action='store_true')
@@ -164,7 +181,7 @@ def main():
     args = parser.parse_args()
     if args.rt and args.advice:
         parser.error("Batch advice runs on original EoH")
-    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted, args.insertion, args.plain)
+    variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted, args.insertion, args.plain, bool(args.topology))
     if any(variants) and not args.rt:
         parser.error("RT variants require --rt")
     if sum(variants) > 1:
@@ -200,7 +217,9 @@ def main():
             root = Path('discounted') / root
         if args.capped:
             root = Path('capped') / root
-        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped, discounted=args.discounted, insertion=args.insertion, plain=args.plain)
+        if args.topology:
+            root = Path(args.topology) / root
+        cfg = rt_config(model, pairs, root, counterfactual=args.counterfactual, residual=args.residual, rollout=args.rollout, vector=args.vector, capped=args.capped, discounted=args.discounted, insertion=args.insertion, plain=args.plain, topology=args.topology)
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return

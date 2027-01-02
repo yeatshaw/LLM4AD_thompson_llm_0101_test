@@ -57,6 +57,15 @@ class MCTSRecipe:
                  population_class=RecipePopulation, track_best_population=False,
                  depth_bonus_weight=0.0, progress=None):
         self.adaptive_config = dict(adaptive_config or {})
+        self.population_search = self.adaptive_config.get("population_search")
+        if self.population_search not in (None, "tree", "flat"):
+            raise ValueError("Unknown population search mode")
+        self.single_population = self.population_search == "flat"
+        if self.population_search and (
+                self.adaptive_config.get("recipes_per_expansion") != 1
+                or not self.adaptive_config.get("enabled") or not max_sample_count
+                or (self.single_population and not self.adaptive_config.get("allow_repeated_recipes")) or elite_pool_size):
+            raise ValueError("Matched search requires one adaptive decision per batch and no elite archive")
         recipes = validate_recipes(
             recipes, fixed_branching=self.adaptive_config.get("strategy") == "fixed_branching")
         self.recipes = {
@@ -360,9 +369,13 @@ class MCTSRecipe:
         return float(np.max(scores)), float(np.mean(scores)), float(np.std(scores))
 
     def _adaptive_state(self, node, population):
-        return self.recipe_adapter.context(
+        state = self.recipe_adapter.context(
             node.depth, getattr(node, "stagnation_iteration", 0),
             [item.score for item in population.individuals if item.score is not None])
+        if self.population_search:
+            # Sample progress has the same meaning with and without a tree.
+            state[0] = self._total_sample_count / self.max_sample_count
+        return state
 
     def _adaptive_reward(self, parent_population, child_population):
         return self.recipe_adapter.reward(
@@ -484,7 +497,8 @@ class MCTSRecipe:
                 child = RecipeNode(
                     child_id,
                     child_best,
-                    depth=node.depth + 1, parent=node,
+                    depth=0 if self.single_population else node.depth + 1,
+                    parent=None if self.single_population else node,
                     incoming_recipe_id=recipe_id,
                     token_usage=node_token_usage,
                     stagnation_iteration=stagnation_iteration,
@@ -492,10 +506,9 @@ class MCTSRecipe:
                     score_mean=child_mean,
                     score_std=child_std,
                 )
-                node.add_child(child)
-                # One completed recipe edge is one visit to its new child and
-                # one additional visit propagated through every ancestor.
-                self.tree.backpropagate(child)
+                if not self.single_population:
+                    node.add_child(child)
+                    self.tree.backpropagate(child)
                 branch_experiences.extend(new_experiences)
                 self._update_elite_pool(child_population.individuals)
                 if self.adaptive_enabled:
@@ -508,6 +521,16 @@ class MCTSRecipe:
                             record=prior_record, child_best=child_best, attempted=attempted_samples,
                             unique_scores=len({round(float(f.score),7) for f in offspring
                                                if f.score is not None}) if self.recipe_adapter.frontier_credit else 0)
+                        if self.adaptive_config.get("novelty_credit"):
+                            # Credit new competitive scores once, including failed draws in the denominator.
+                            old = {round(float(f.score), 8) for f in population.individuals}
+                            valid = [float(f.score) for f in offspring if f.score is not None and math.isfinite(f.score)]
+                            cutoff = min(f.score for f in population.individuals)
+                            new = {round(s, 8) for s in valid if s > cutoff} - old
+                            n = max(1, attempted_samples)
+                            gain = max(0., child_best-node.best_score)
+                            value = .75*math.tanh(gain/max(.002*abs(node.best_score), 1e-9)) + .25*len(new)/n
+                            reward = value/math.sqrt(max(1, reported_tokens(node_token_usage)/10000)) - .2*(1-len(valid)/n)
                         print(f"Branch credit {recipe_id} {reward:.5f}", flush=True)
                     self.recipe_adapter.update(
                         recipe_id, adaptive_state, reward)
@@ -655,7 +678,10 @@ class MCTSRecipe:
             return exploit + self.tree.exploration_constant * math.sqrt(
                 math.log(float(parent['visits']) + 1.0) / max(float(item['visits']), 1.0))
         selected = None
-        if (self.depth_balance_weight == self.tree.depth_bonus_weight == 0.0
+        if self.single_population:
+            # Only the current snapshot is eligible. Never scan historical scores.
+            selected = records[root_id]
+        elif (self.depth_balance_weight == self.tree.depth_bonus_weight == 0.0
                 and not self.tree.allow_repeated_recipes):
             selected = records[root_id]
             while not has_pending_recipes(selected):
@@ -701,6 +727,16 @@ class MCTSRecipe:
 
     def _write_disk_tree_transition(self, parent_node, children):
         """Update only the on-disk tree index after a node expansion."""
+        if self.single_population:
+            if children:
+                child, = children
+                self._set_pending_tree_state(child.population_node_id, [dict(
+                    population_node_id=child.population_node_id, parent_population_node_id=None,
+                    depth=0, Q=float(child.Q), visits=1, expanded_recipe_ids=[],
+                    incoming_recipe_id=child.incoming_recipe_id, token_usage=child.token_usage,
+                    stagnation_iteration=child.stagnation_iteration, best_score=child.best_score,
+                    score_mean=child.score_mean, score_std=child.score_std)])
+            return
         root_id, records = self._disk_tree_records()
         if root_id is None:
             root_id = parent_node.population_node_id
