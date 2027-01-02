@@ -144,6 +144,20 @@ def reuse_metrics(groups):
             for m in models for a,b in [('v9b','v11'),('v9b','v13'),('v11','v13')]}
 
 
+def by_sample_cost(trials):
+    """Align by sample order and keep each run's entire cumulative cost."""
+    if len(trials)!=3 or any(len(t)!=1000 for t in trials):
+        raise ValueError('Expected three complete runs')
+    for i,points in enumerate(zip(*trials),1):
+        if any(p[0]!=i for p in points):
+            raise ValueError('Noncontiguous sample order')
+        scores = [p[2] for p in points]
+        costs = [p[3] for p in points]
+        valid = None not in scores
+        yield (statistics.mean(costs),statistics.mean(scores) if valid else None,
+               statistics.variance(scores) if valid else None,*scores,i,*costs)
+
+
 def full_score_scale(ax, series, low, high):
     """Expand the convergence region continuously, keeping both tails visible."""
     import numpy as np
@@ -224,15 +238,21 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
         else:
             metrics = optional_metrics(groups,models) if optional else reflection_metrics(groups, pending)
         (root/(prefix+'metrics.json')).write_text(json.dumps(metrics,indent=2), encoding='utf8')
-    for idx in (0,3):
-        axis, xlabel = AXES[idx]
+    for idx in (0,3,4):
+        full_cost = idx==4
+        axis, xlabel = AXES[3 if full_cost else idx]
+        if idx==3:
+            axis = 'token_matched'
+        if full_cost:
+            xlabel = 'Mean cumulative tokens at the same sample order (1–1,000)'
         fig, (overview, detail) = plt.subplots(2,len(models),figsize=(8 if model else 14,8),
                                       layout='constrained',sharey=False,squeeze=False,
                                       gridspec_kw={'height_ratios':[1,2.3]})
         panels = overview
         with (root/f'{prefix}three_run_{axis}.csv').open('w',newline='',encoding='utf8') as f:
             out = csv.writer(f)
-            out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3'])
+            extra = ['sample_order','tokens_1','tokens_2','tokens_3'] if full_cost else []
+            out.writerow(['group','budget','mean','sample_variance','run_1','run_2','run_3']+extra)
             for ax,zoom,short in zip(panels,detail,models):
                 title = {'ds':'DeepSeek','gpt':'GPT-4o-mini'}[short]
                 zoom_data = []
@@ -245,7 +265,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                         label = {'base':'EoH initial', 'v9b':'EoH v9b', 'v9u':'EoH + uniform reflection',
                                  'v9':'EoH + adaptive reflection', 'v10':'v10 · Pending-aware reflection',
                                  'v11':'v11 · Optional reflection','v12':'v12 outcome memory','v13':'v13 reuse'}[mode]
-                    rows = list(aggregate(groups[name], idx))
+                    rows = list(by_sample_cost(groups[name]) if full_cost else aggregate(groups[name], idx))
                     if not version and idx == 3:
                         limit = next(iter(metrics.values()))['token']['cutoff']
                         rows = [r for r in rows if r[0] <= limit]
@@ -254,6 +274,8 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                     if not rows:
                         raise ValueError('No common score range: '+name)
                     out.writerows((name,*row) for row in rows)
+                    if full_cost:
+                        rows = [r for r in rows if r[1] is not None]
                     x,y,var,*_ = zip(*rows)
                     lo = [m-math.sqrt(v) for m,v in zip(y,var)]
                     hi = [m+math.sqrt(v) for m,v in zip(y,var)]
@@ -263,6 +285,12 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                 # Keep the entire horizontal budget. Fit each model independently
                 # to its late scores and their uncertainty, retaining an overview.
                 right = max(x[-1] for x,*_ in zoom_data)
+                if full_cost:
+                    # Each dot marks the triplet's mean total cost, without extrapolation.
+                    for x,y,lo,hi,color,label in zoom_data:
+                        for panel in (ax,zoom):
+                            panel.scatter(x[-1],y[-1],s=30,color=color,edgecolors='white',linewidths=.6,zorder=5)
+                    right *= 1.03
                 low, high = math.inf, -math.inf
                 for x,y,lo,hi,color,label in zoom_data:
                     i = max(0,bisect_right(x,.65*right)-1)
@@ -283,9 +311,36 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                 ax.grid(alpha=.18)
                 ax.legend(loc='upper center',bbox_to_anchor=(.5,-.14),frameon=False,fontsize=9,ncol=2 if len(zoom_data)>3 else len(zoom_data))
         fig.supylabel('Best negative mean tour length (higher is better)',fontsize=11)
-        fig.suptitle('TSP100   /   Mean of 3 independent runs ± 1 sample SD')
+        fig.suptitle('TSP100   /   Mean of 3 independent runs ± 1 sample SD'+
+                     ('   /   Dots mark sample 1,000' if full_cost else ''))
         fig.savefig(root/f'{prefix}three_run_{axis}.png',dpi=180)
         plt.close(fig)
+    selected = (version,) if version else modes
+    fig,axes = plt.subplots(len(selected),len(models),squeeze=False,layout='constrained',
+                            figsize=(7*len(models),3.25*len(selected)))
+    for col,m in enumerate(models):
+        xmax = max(t[-1][3] for v in selected for t in groups[m+'_'+v])
+        for row,v in enumerate(selected):
+            ax = axes[row,col]
+            series = []
+            for j,t in enumerate(groups[m+'_'+v],1):
+                x,y = zip(*[(p[3],p[2]) for p in t if p[2] is not None])
+                series.append((x,y,y,y))
+                line, = ax.step(x,y,where='post',label=f'Run {j}   {x[-1]:,}',lw=1.6)
+                ax.scatter(x[-1],y[-1],color=line.get_color(),s=26,zorder=4)
+            late = [v0 for _,y,*_ in series for v0 in y[int(.65*len(y)):]]
+            full_score_scale(ax,series,min(late),max(late))
+            ax.set_xlim(0,xmax*1.035)
+            ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
+            ax.tick_params(labelsize=8)
+            ax.grid(alpha=.2)
+            ax.legend(ncol=3,loc='upper center',bbox_to_anchor=(.5,-.11),fontsize=8,frameon=False)
+            ax.set_title(('DeepSeek' if m=='ds' else 'GPT-4o-mini')+'   /   '+v,loc='left',weight='bold')
+    fig.suptitle('TSP100   /   Individual runs through sample 1,000   /   Full nonlinear score scale')
+    fig.supxlabel('Cumulative input + output tokens including reflection')
+    fig.supylabel('Best negative mean tour length')
+    fig.savefig(root/f'{prefix}individual_tokens.png',dpi=160)
+    plt.close(fig)
 
 
 if __name__ == '__main__':
