@@ -165,6 +165,7 @@ def main():
     parser.add_argument('model', choices=MODELS)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--rt', action='store_true')
+    parser.add_argument('--resume-tree', action='store_true')
     topology = parser.add_mutually_exclusive_group()
     for name in ('tree', 'flat', 'novel', 'distinct', 'novel-distinct'):
         topology.add_argument('--'+name, dest='topology', action='store_const', const=name)
@@ -179,6 +180,8 @@ def main():
     parser.add_argument('--capped', action='store_true')
     parser.add_argument('--data', default='tsp_instances_train_100.pkl')
     args = parser.parse_args()
+    if args.resume_tree and (args.topology not in ('tree','novel','distinct','novel-distinct') or args.check):
+        parser.error('Use a tree condition with a prepared recovery directory')
     if args.rt and args.advice:
         parser.error("Batch advice runs on original EoH")
     variants = (args.counterfactual, args.residual, args.rollout, args.vector, args.capped, args.discounted, args.insertion, args.plain, bool(args.topology))
@@ -223,7 +226,17 @@ def main():
         if args.check:
             print('RT template', evaluation.evaluate(evaluation.template_program))
             return
-        root.mkdir(parents=True, exist_ok=False)
+        if args.resume_tree:
+            saved = json.loads((root/'experiment_config.json').read_text(encoding='utf8'))['config']
+            if saved['adaptive'] != cfg['adaptive'] or saved['llm']['model'] != model or saved['recipes'] != cfg['recipes']:
+                raise ValueError('Incompatible tree experiment')
+            checkpoint = root/'resume.json'
+            if not checkpoint.is_file() or (root/'started.lock').exists():
+                raise ValueError('Missing recovery or already started')
+            (root/'started.lock').touch(exist_ok=False)
+            cfg['checkpoint'] = str(checkpoint.resolve())
+        else:
+            root.mkdir(parents=True, exist_ok=False)
         return run_task(method_name="select_next_node",
                         template_module="llm4ad.task.optimization.tsp_construct.template",
                         evaluation=evaluation, llm=llm, task_type="tsp",
