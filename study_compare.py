@@ -191,8 +191,8 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     for idx in (0,3):
         axis, xlabel = AXES[idx]
         fig, (overview, detail) = plt.subplots(2,len(models),figsize=(8 if model else 14,8),
-                                      layout='constrained',sharey='row',squeeze=False,
-                                      gridspec_kw={'height_ratios':[1,1.8]})
+                                      layout='constrained',sharey=False,squeeze=False,
+                                      gridspec_kw={'height_ratios':[1,2.3]})
         panels = overview
         with (root/f'{prefix}three_run_{axis}.csv').open('w',newline='',encoding='utf8') as f:
             out = csv.writer(f)
@@ -224,15 +224,19 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                     ax.fill_between(x,lo,hi,step='post',alpha=.14,color=color)
                     ax.step(x,y,where='post',label=label,color=color,lw=1.8)
                     zoom_data.append((x,y,lo,hi,color,label))
-                # Carry forward the score available at the start of the zoom.
-                left = max(max(x[0] for x,*_ in zoom_data),min(x[-1] for x,*_ in zoom_data)*.4)
+                # Keep the entire horizontal budget. Fit each model independently
+                # to its late scores and their uncertainty, retaining an overview.
+                right = max(x[-1] for x,*_ in zoom_data)
+                low, high = math.inf, -math.inf
                 for x,y,lo,hi,color,label in zoom_data:
-                    i = max(0,bisect_right(x,left)-1)
-                    zx = [left,*x[i+1:]]
-                    zoom.fill_between(zx,lo[i:],hi[i:],step='post',alpha=.13,color=color)
-                    zoom.step(zx,y[i:],where='post',color=color,lw=1.9,label=label)
-                zoom.set_title('Final 60% of budget',loc='left',fontsize=10)
-                zoom.set_xlim(left=left)
+                    i = max(0,bisect_right(x,.65*right)-1)
+                    low, high = min(low,min(lo[i:])), max(high,max(hi[i:]))
+                    zoom.fill_between(x,lo,hi,step='post',alpha=.10,color=color)
+                    zoom.step(x,y,where='post',color=color,lw=2,label=label)
+                pad = max(.025,.09*(high-low))
+                zoom.set_ylim(low-pad,high+pad)
+                zoom.set_title(f'{title}   /   Enlarged score scale',loc='left',fontsize=11)
+                zoom.set_xlim(0,right)
                 zoom.set_xlabel(xlabel,fontsize=9)
                 zoom.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
                 zoom.tick_params(axis='x',labelsize=8)
@@ -240,9 +244,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                 ax.set_title(title,loc='left',weight='bold')
                 ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
                 ax.tick_params(axis='x',labelsize=8)
-                ax.set_xlim(left=0)
+                ax.set_xlim(0,right)
                 ax.grid(alpha=.18)
-                ax.legend(loc='lower right',frameon=False,fontsize=8,ncol=2 if len(zoom_data)>3 else 1)
+                ax.legend(loc='upper center',bbox_to_anchor=(.5,-.14),frameon=False,fontsize=9,ncol=2 if len(zoom_data)>3 else len(zoom_data))
         fig.supylabel('Best negative mean tour length (higher is better)',fontsize=11)
         fig.suptitle('TSP100   /   Mean of 3 independent runs ± 1 sample SD')
         fig.savefig(root/f'{prefix}three_run_{axis}.png',dpi=180)
