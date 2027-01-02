@@ -144,7 +144,35 @@ def reuse_metrics(groups):
             for m in models for a,b in [('v9b','v11'),('v9b','v13'),('v11','v13')]}
 
 
-def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False, adaptive=False):
+def full_score_scale(ax, series, low, high):
+    """Expand the convergence region continuously, keeping both tails visible."""
+    import numpy as np
+    bottom = min(min(s[2]) for s in series)
+    top = max(max(s[3]) for s in series)
+    pad = max(.025,.09*(high-low))
+    left, right = low-pad, high+pad
+    bounds = [min(bottom-pad,left-pad), left, right, max(top+pad,right+pad)]
+    width = right-left
+    pos = [-min(.40,(left-bounds[0])/width),0.,1.,1+min(.32,(bounds[3]-right)/width)]
+    # Extrapolate rather than clip outside the data extent.
+    def transform(x, a, b):
+        j = np.clip(np.searchsorted(a,x)-1,0,2)
+        a,b = np.asarray(a),np.asarray(b)
+        return b[j]+(x-a[j])*(b[j+1]-b[j])/(a[j+1]-a[j])
+    ax.set_yscale('function',functions=(lambda x:transform(x,bounds,pos),
+                                        lambda x:transform(x,pos,bounds)))
+    ticks = []
+    for i in (1,0,2):
+        for v in np.linspace(bounds[i],bounds[i+1],7 if i==1 else 4):
+            t = round(float(v),3)
+            if bounds[0]<=t<=bounds[-1] and all(abs(transform(t,bounds,pos)-transform(u,bounds,pos))>.085 for u in ticks):
+                ticks.append(t)
+    ax.set_yticks(sorted(ticks))
+    ax.set_ylim(*transform(np.array([pos[0]-.04,pos[-1]+.04]),pos,bounds))
+    assert ax.get_ylim()[0] < bottom and ax.get_ylim()[1] > top
+
+
+def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False, adaptive=False, original=None):
     if model and not (version or optional or study):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
@@ -167,19 +195,27 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     if adaptive:
         modes = ('v9b','v9','v10','v11','v12','v13')
         prefix = 'adaptive_'
+    if original:
+        modes = ('base','v9b','v9','v13')
+        prefix = 'sensitivity_'
     if model:
         prefix = model+'_'+prefix
     for short in models:
         for mode in ((version,) if version else modes):
             name = short+'_'+mode
-            trials = [history(root/(name+suffix+'.jsonl')) for suffix in ('','_r2','_r3')]
+            source = original if original and mode == 'base' else root
+            trials = [history(source/(name+suffix+'.jsonl')) for suffix in ('','_r2','_r3')]
             if any(r['prefix'] != 1000 or r['best'] is None for _,r in trials):
                 raise ValueError('Incomplete triplet: '+name)
             if any(r['zero_usage'] for _,r in trials):
                 raise ValueError('Review missing token usage before comparison: '+name)
             groups[name] = [t for t,_ in trials]
     if not version:
-        if reuse:
+        if original:
+            limit = min(t[-1][3] for batch in groups.values() for t in batch)
+            metrics = {f'{m}_{v}_vs_{b}': matched_metrics(groups[m+'_'+b],groups[m+'_'+v],token_limit=limit)
+                       for m in models for b in ('base','v9b') for v in ('v9','v13')}
+        elif reuse:
             metrics = reuse_metrics(groups)
         elif study or adaptive:
             limit = min(t[-1][3] for batch in groups.values() for t in batch)
@@ -206,7 +242,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                     if name not in groups:
                         continue
                     if not version:
-                        label = {'v9b':'EoH', 'v9u':'EoH + uniform reflection',
+                        label = {'base':'EoH initial', 'v9b':'EoH v9b', 'v9u':'EoH + uniform reflection',
                                  'v9':'EoH + adaptive reflection', 'v10':'v10 · Pending-aware reflection',
                                  'v11':'v11 · Optional reflection','v12':'v12 outcome memory','v13':'v13 reuse'}[mode]
                     rows = list(aggregate(groups[name], idx))
@@ -233,15 +269,14 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                     low, high = min(low,min(lo[i:])), max(high,max(hi[i:]))
                     zoom.fill_between(x,lo,hi,step='post',alpha=.10,color=color)
                     zoom.step(x,y,where='post',color=color,lw=2,label=label)
-                pad = max(.025,.09*(high-low))
-                zoom.set_ylim(low-pad,high+pad)
-                zoom.set_title(f'{title}   /   Enlarged score scale',loc='left',fontsize=11)
+                full_score_scale(zoom,zoom_data,low,high)
+                zoom.set_title(f'{title}   /   Full range · nonlinear score scale',loc='left',fontsize=11)
                 zoom.set_xlim(0,right)
                 zoom.set_xlabel(xlabel,fontsize=9)
                 zoom.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
                 zoom.tick_params(axis='x',labelsize=8)
                 zoom.grid(alpha=.22)
-                ax.set_title(title,loc='left',weight='bold')
+                ax.set_title(title+'   /   Linear score scale',loc='left',weight='bold')
                 ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'))
                 ax.tick_params(axis='x',labelsize=8)
                 ax.set_xlim(0,right)
@@ -264,11 +299,12 @@ if __name__ == '__main__':
     selection.add_argument('--adaptive', action='store_true', help='Compare all five adaptive variants to EoH on both models')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
+    selection.add_argument('--original',type=Path,help='Directory of original EoH trials for baseline sensitivity')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))
     args = parser.parse_args()
     if args.model and not (args.version or args.optional or args.study):
         parser.error('--model requires --version, --optional or --study')
-    if args.final or args.version or args.pending or args.optional or args.study or args.reuse or args.adaptive:
-        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse,args.adaptive)
+    if args.final or args.version or args.pending or args.optional or args.study or args.reuse or args.adaptive or args.original:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse,args.adaptive,args.original)
     else:
         compare(args.root)
