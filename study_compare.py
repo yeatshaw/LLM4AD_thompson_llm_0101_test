@@ -144,7 +144,7 @@ def reuse_metrics(groups):
             for m in models for a,b in [('v9b','v11'),('v9b','v13'),('v11','v13')]}
 
 
-def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False):
+def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False, adaptive=False):
     if model and not (version or optional or study):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
@@ -164,6 +164,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     if reuse:
         modes = ('v9b','v11','v13')
         prefix = 'reuse_'
+    if adaptive:
+        modes = ('v9b','v9','v10','v11','v12','v13')
+        prefix = 'adaptive_'
     if model:
         prefix = model+'_'+prefix
     for short in models:
@@ -178,7 +181,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     if not version:
         if reuse:
             metrics = reuse_metrics(groups)
-        elif study:
+        elif study or adaptive:
             limit = min(t[-1][3] for batch in groups.values() for t in batch)
             metrics = {m+'_'+v+'_vs_v9b': matched_metrics(groups[m+'_v9b'], groups[m+'_'+v], token_limit=limit)
                        for m in models for v in modes[1:]}
@@ -254,13 +257,14 @@ if __name__ == '__main__':
     selection.add_argument('--pending', action='store_true')
     selection.add_argument('--study', action='store_true', help='Compare v9 through v12 to v9b')
     selection.add_argument('--reuse', action='store_true', help='Compare v9b, v11 and v13 on both models')
+    selection.add_argument('--adaptive', action='store_true', help='Compare all five adaptive variants to EoH on both models')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))
     args = parser.parse_args()
     if args.model and not (args.version or args.optional or args.study):
         parser.error('--model requires --version, --optional or --study')
-    if args.final or args.version or args.pending or args.optional or args.study or args.reuse:
-        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse)
+    if args.final or args.version or args.pending or args.optional or args.study or args.reuse or args.adaptive:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse,args.adaptive)
     else:
         compare(args.root)
