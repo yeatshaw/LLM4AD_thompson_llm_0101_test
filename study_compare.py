@@ -186,8 +186,8 @@ def full_score_scale(ax, series, low, high):
     assert ax.get_ylim()[0] < bottom and ax.get_ylim()[1] > top
 
 
-def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False, adaptive=False, original=None, trees=False):
-    if model and not (version or optional or study):
+def final_charts(root, version=None, pending=False, model=None, optional=False, study=False, reuse=False, adaptive=False, original=None, trees=False, tree_pair=None):
+    if model and not (version or optional or study or tree_pair):
         raise ValueError('Matched comparisons require both models')
     models = (model,) if model else ('ds','gpt')
     modes = MAIN + (("v10",) if pending else ())
@@ -212,6 +212,9 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
     if trees:
         modes = ('v9b','v14','v15','v16','v17')
         prefix = 'trees_'
+    if tree_pair:
+        modes = ('v9b',tree_pair)
+        prefix = tree_pair+'_vs_v9b_'
     if original:
         modes = ('base','v9b','v9','v13')
         prefix = 'sensitivity_'
@@ -234,7 +237,7 @@ def final_charts(root, version=None, pending=False, model=None, optional=False, 
                        for m in models for b in ('base','v9b') for v in ('v9','v13')}
         elif reuse:
             metrics = reuse_metrics(groups)
-        elif study or adaptive or trees:
+        elif study or adaptive or trees or tree_pair:
             limit = min(t[-1][3] for batch in groups.values() for t in batch)
             metrics = {m+'_'+v+'_vs_v9b': matched_metrics(groups[m+'_v9b'], groups[m+'_'+v], token_limit=limit)
                        for m in models for v in modes[1:]}
@@ -359,13 +362,14 @@ if __name__ == '__main__':
     selection.add_argument('--adaptive', action='store_true', help='Compare all five adaptive variants to EoH on both models')
     selection.add_argument('--optional', action='store_true', help='Compare v11 against v10')
     selection.add_argument('--trees', action='store_true', help='Compare four adaptive tree variants to v9b')
+    selection.add_argument('--tree-pair', choices=('v14','v15','v16','v17'))
     selection.add_argument('--final', action='store_true')
     selection.add_argument('--original',type=Path,help='Directory of original EoH trials for baseline sensitivity')
     selection.add_argument('--version', choices=('base','rt','v2','v3','v4','v5','v6','v7','v8','v8plain','v9','v9u','v9b','v10','v11','v12','v13'))
     args = parser.parse_args()
-    if args.model and not (args.version or args.optional or args.study):
-        parser.error('--model requires --version, --optional or --study')
-    if args.final or args.version or args.pending or args.optional or args.study or args.reuse or args.adaptive or args.original or args.trees:
-        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse,args.adaptive,args.original,args.trees)
+    if args.model and not (args.version or args.optional or args.study or args.tree_pair):
+        parser.error('--model requires --version, --optional, --study or --tree-pair')
+    if args.final or args.version or args.pending or args.optional or args.study or args.reuse or args.adaptive or args.original or args.trees or args.tree_pair:
+        final_charts(args.root,args.version,args.pending,args.model,args.optional,args.study,args.reuse,args.adaptive,args.original,args.trees,args.tree_pair)
     else:
         compare(args.root)
