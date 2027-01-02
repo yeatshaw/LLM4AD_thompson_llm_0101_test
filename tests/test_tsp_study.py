@@ -432,6 +432,18 @@ def test_reuse_metrics_require_shared_cutoff():
         reuse_metrics(groups)
 
 
+def test_monitor_empty_separators_preserve_real_gaps(tmp_path):
+    from study_replicas import monitoring_window, admit
+    path = tmp_path/'memory.jsonl'
+    rows = [json.dumps(dict(time=t, label='other', start=False, memory=30))
+            for t in range(0,1201,20)]
+    path.write_bytes('\r\n\r\n'.join(rows).encode())
+    assert admit(monitoring_window(path),'ds_v16',True)
+    rows[20] = ''
+    path.write_bytes('\r\n'.join(rows).encode())
+    assert not admit(monitoring_window(path),'ds_v16',True)
+
+
 def test_damaged_monitor_history_breaks_continuity(tmp_path):
     from study_replicas import monitoring_window, admit
     path = tmp_path/'memory.jsonl'

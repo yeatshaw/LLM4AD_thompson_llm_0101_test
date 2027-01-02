@@ -25,6 +25,10 @@ def monitoring_window(history):
     """A damaged line breaks the continuity needed for admission."""
     events = []
     for line in history.read_bytes().splitlines():
+        # Concurrent Windows appenders can leave an extra CR/LF separator.
+        # Missing heartbeats are still detected by the 25 s gap in admit().
+        if not line.strip():
+            continue
         try:
             event = json.loads(line)
             if not isinstance(event, dict) or not {'start','time','memory','label'} <= event.keys():
